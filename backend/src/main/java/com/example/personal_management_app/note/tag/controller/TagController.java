@@ -24,6 +24,11 @@ public class TagController {
     private final TagService tagService;
     private final NoteService noteService;
 
+    @GetMapping("/user/{userId}")
+    public ResponseEntity<RestApiResponse<List<TagDto>>> getTagsByUserId(@PathVariable UUID userId) {
+        return RestApiResponse.success(tagService.findByUserId(userId), "Tags retrieved successfully");
+    }
+
     @PostMapping
     public ResponseEntity<RestApiResponse<TagDto>> createTag(@Valid @RequestBody CreateTagRequest request) {
         TagDto createdTag = tagService.createTag(request);
