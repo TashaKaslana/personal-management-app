@@ -39,6 +39,10 @@ public interface NoteRepository extends JpaRepository<Note, UUID> {
     @Query("SELECT s FROM Note s WHERE " + VISIBLE + " AND s.deletedAt IS NULL ORDER BY s.pinned DESC, s.updatedAt DESC")
     List<Note> findAllActive(UUID actor);
 
+    @Query("SELECT s FROM Note s WHERE " + VISIBLE + " AND s.createdBy = :userId AND s.deletedAt IS NULL "
+            + "ORDER BY s.pinned DESC, s.updatedAt DESC")
+    List<Note> findActiveByUserId(UUID actor, UUID userId);
+
     @Query("SELECT s FROM Note s WHERE " + VISIBLE + " AND s.deletedAt IS NULL AND s.archivedAt IS NULL ORDER BY s.pinned DESC, s.updatedAt DESC")
     List<Note> findAllUnarchived(UUID actor);
 

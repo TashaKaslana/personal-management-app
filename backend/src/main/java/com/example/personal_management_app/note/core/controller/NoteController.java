@@ -39,6 +39,11 @@ public class NoteController {
     private final NoteTagService noteTagService;
     private final TagMapper tagMapper;
 
+    @GetMapping("/user/{userId}")
+    public ResponseEntity<RestApiResponse<List<NoteDto>>> getNotesByUserId(@PathVariable UUID userId) {
+        return RestApiResponse.success(noteService.findByUserId(userId), "Notes retrieved successfully");
+    }
+
     // --- CRUD ---
 
     @PostMapping

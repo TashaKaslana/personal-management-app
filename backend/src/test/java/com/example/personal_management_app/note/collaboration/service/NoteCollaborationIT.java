@@ -57,6 +57,7 @@ class NoteCollaborationIT {
 
         signIn(member);
         assertThat(notes.findAllActive()).isEmpty();
+        assertThat(notes.findByUserId(owner)).isEmpty();
         assertThatThrownBy(() -> notes.getNoteById(id)).isInstanceOf(NoteNotFoundException.class);
 
         signIn(owner);
@@ -64,6 +65,8 @@ class NoteCollaborationIT {
         assertThat(sharing.collaborators(id)).containsEntry(member, CollaboratorRole.VIEWER);
         signIn(member);
         assertThat(notes.findAllActive()).hasSize(1);
+        assertThat(notes.findByUserId(owner)).singleElement().satisfies(note -> assertThat(note.getId()).isEqualTo(id));
+        assertThat(notes.findByUserId(member)).isEmpty();
         UpdateNoteRequest edit = new UpdateNoteRequest();
         edit.setTitle("Revised");
         edit.setContent("{}");
