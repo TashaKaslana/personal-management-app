@@ -97,6 +97,10 @@ public class NoteService {
         return toDtoListWithTags(noteRepository.findAllActive(getActorOrThrow()));
     }
 
+    public List<NoteDto> findByUserId(UUID userId) {
+        return toDtoListWithTags(noteRepository.findActiveByUserId(getActorOrThrow(), userId));
+    }
+
     /**
      * Find all non-deleted, non-archived notes (the main note grid)
      */

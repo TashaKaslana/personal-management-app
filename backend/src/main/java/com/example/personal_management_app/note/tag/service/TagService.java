@@ -86,6 +86,14 @@ public class TagService {
         return tagMapper.toDtoList(tags);
     }
 
+    public List<TagDto> findByUserId(UUID userId) {
+        if (!currentOwnerId().equals(userId)) {
+            return List.of();
+        }
+        List<Tag> tags = tagRepository.findAllByOwnerId(userId);
+        return tagMapper.toDtoList(tags);
+    }
+
     /**
      * Find tags with pagination
      */

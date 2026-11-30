@@ -32,6 +32,14 @@ class TagServiceTest {
     @InjectMocks private TagService tagService;
 
     @Test
+    void findByUserId_shouldReturnEmpty_whenRequestedOwnerIsAnotherUser() {
+        when(currentUserProvider.getCurrentUserId()).thenReturn(Optional.of(UUID.randomUUID()));
+
+        assertThat(tagService.findByUserId(UUID.randomUUID())).isEmpty();
+        verifyNoInteractions(tagRepository);
+    }
+
+    @Test
     void createTag_shouldAssignCurrentOwner_whenNameIsAvailableForOwner() {
         UUID ownerId = UUID.randomUUID();
         CreateTagRequest request = new CreateTagRequest();
