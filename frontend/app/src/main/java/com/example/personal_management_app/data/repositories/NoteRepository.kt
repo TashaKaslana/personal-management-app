@@ -69,7 +69,6 @@ class NoteRepository @Inject constructor(
         for (key in syncPrefs.all.keys.filter { it.startsWith(prefix) }) {
             sendReminder(uid, key.removePrefix(prefix))
         }
-        //TODO: Must use getAllNoteByUserId
         val remote = api.note.getNotesByUserId(uid).payload() + api.note.getTrashItems().payload()
         val notes = remote.filter { it.id !in pending(uid) }.map { it.entity(uid).withPendingReminder() }
         val ids = notes.mapTo(mutableSetOf()) { it.id }

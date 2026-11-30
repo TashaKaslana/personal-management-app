@@ -22,7 +22,7 @@ interface NoteApi {
     @GET("notes")
     suspend fun getAllNotes(): Response<ApiResponse<List<NoteDto>>>
 
-    @GET("notes")
+    @GET("notes/users/{userId}")
     suspend fun getNotesByUserId(
         @Path("userId") userId: String,
     ): Response<ApiResponse<List<NoteDto>>>
