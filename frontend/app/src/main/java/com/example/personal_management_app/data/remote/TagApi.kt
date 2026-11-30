@@ -22,6 +22,11 @@ interface TagApi {
     @GET("tags")
     suspend fun getAllTags(): Response<ApiResponse<List<TagDto>>>
 
+    @GET("tags")
+    suspend fun getTagsByUserId(
+        @Path("userId") id: String
+    ): Response<ApiResponse<List<TagDto>>>
+
     @GET("tags/paginated")
     suspend fun getAllTags(
         @Query("page") page: Int,

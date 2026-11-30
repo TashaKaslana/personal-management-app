@@ -22,6 +22,11 @@ interface NoteApi {
     @GET("notes")
     suspend fun getAllNotes(): Response<ApiResponse<List<NoteDto>>>
 
+    @GET("notes")
+    suspend fun getNotesByUserId(
+        @Path("userId") userId: String,
+    ): Response<ApiResponse<List<NoteDto>>>
+
     @GET("notes/unarchived")
     suspend fun getUnarchivedNotes(): Response<ApiResponse<List<NoteDto>>>
 

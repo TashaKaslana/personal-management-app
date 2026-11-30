@@ -33,8 +33,7 @@ class TagRepository @Inject constructor(
             val uid = session?.userId
             if (uid != null) {
                 requests.submit { userId ->
-                    //TODO: Must replace by getTagByUserId
-                    val remote = api.tag.getAllTags().payload().map { it.entity(userId) }
+                    val remote = api.tag.getTagsByUserId(uid).payload().map { it.entity(userId) }
                     val ids = remote.mapTo(mutableSetOf()) { it.id }
                     tagDao.insertAll(remote)
                     tagDao.getTagsByUserId(userId).filter { it.id in syncedIds[userId].orEmpty() && it.id !in ids }
