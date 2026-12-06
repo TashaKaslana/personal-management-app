@@ -57,8 +57,6 @@ import com.example.personal_management_app.ui.components.reminder.label
 import com.example.personal_management_app.ui.components.utils.ShowToastMessage
 import com.example.personal_management_app.viewmodel.NoteEditViewModel
 import com.example.personal_management_app.viewmodel.TagViewModel
-import retrofit2.HttpException
-import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -74,6 +72,7 @@ fun NoteEditScreen(
     var saving by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val note = viewModel.note
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val readOnly = note?.archivedAt != null || note?.deletedAt != null
     val tags by tagViewModel.tags.collectAsStateWithLifecycle()
     val tagColors = remember(tags) { tags.associate { it.name to it.color } }
@@ -119,11 +118,14 @@ fun NoteEditScreen(
                             saveScope.launch {
                                 try {
                                     viewModel.saveDraft()
+                                    if (!isOnline) {
+                                        Toast.makeText(
+                                            context,
+                                            "Đã lưu ngoại tuyến, sẽ tự đồng bộ khi có mạng",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                     if (!navController.popBackStack()) navController.navigate("note_screen")
-                                } catch (e: IOException) {
-                                    Toast.makeText(context, e.localizedMessage, Toast.LENGTH_LONG).show()
-                                } catch (e: HttpException) {
-                                    Toast.makeText(context, e.message(), Toast.LENGTH_LONG).show()
                                 } finally {
                                     saving = false
                                 }

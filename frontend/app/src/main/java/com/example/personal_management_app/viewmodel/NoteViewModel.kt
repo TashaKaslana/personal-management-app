@@ -4,18 +4,25 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.personal_management_app.data.entities.NoteEntity
 import com.example.personal_management_app.data.repositories.NoteRepository
-import com.example.personal_management_app.ui.screen.reminder.ReminderScheduler
+import com.example.personal_management_app.data.sync.SyncEngine
+import com.example.personal_management_app.data.sync.SyncEvent
 import com.example.personal_management_app.utils.matchesQuery
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
 class NoteViewModel @Inject constructor(
-    private val repository: NoteRepository
+    private val repository: NoteRepository,
+    private val syncEngine: SyncEngine
 ) : ViewModel() {
+    val syncEvents: SharedFlow<SyncEvent> = syncEngine.events
+    val isOnline: StateFlow<Boolean> = syncEngine.isOnline
+    val isSyncing: StateFlow<Boolean> = syncEngine.isSyncing
     private val _notes = MutableStateFlow<List<NoteEntity>>(emptyList())
     val notes = _notes.asStateFlow()
 

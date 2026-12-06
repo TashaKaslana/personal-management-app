@@ -13,5 +13,6 @@ interface NoteReminderApi {
     @DELETE("notes/{id}/reminder")
     suspend fun clearNoteReminder(
         @Path("id") id: String,
+        @Query("version") version: Long? = null,
     ): Response<ApiResponse<NoteDto>>
 }

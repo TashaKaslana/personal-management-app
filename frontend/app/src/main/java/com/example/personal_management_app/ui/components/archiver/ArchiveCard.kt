@@ -28,6 +28,7 @@ import com.example.personal_management_app.data.entities.NoteEntity
 import com.example.personal_management_app.ui.components.tag.TagChip
 import com.example.personal_management_app.ui.components.note.NoteContentPreview
 import com.example.personal_management_app.ui.components.note.NoteHeading
+import com.example.personal_management_app.ui.components.note.NoteSyncIndicators
 import com.example.personal_management_app.ui.components.note.NoteThemedSurface
 import com.example.personal_management_app.ui.components.note.buildStyledText
 import com.example.personal_management_app.ui.components.note.loadTitleSpans
@@ -122,6 +123,12 @@ fun ArchiveCard(
                     }
                 }
             }
+
+            NoteSyncIndicators(
+                syncState = note.syncState,
+                isConflictCopy = note.isConflictCopy,
+                contentColor = contentColor
+            )
         }
     }
 }

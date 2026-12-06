@@ -7,6 +7,7 @@ interface NoteApi {
     @POST("notes")
     suspend fun createNote(
         @Body request: CreateNoteRequest,
+        @Header("Idempotency-Key") idempotencyKey: String? = null,
     ): Response<ApiResponse<NoteDto>>
 
     @POST("notes/bulk")
@@ -20,9 +21,11 @@ interface NoteApi {
     ): Response<ApiResponse<NoteDto>>
 
     @GET("notes")
-    suspend fun getAllNotes(): Response<ApiResponse<List<NoteDto>>>
+    suspend fun getAllNotes(
+        @Query("updatedAfter") updatedAfter: String? = null,
+    ): Response<ApiResponse<List<NoteDto>>>
 
-    @GET("notes/users/{userId}")
+    @GET("notes/user/{userId}")
     suspend fun getNotesByUserId(
         @Path("userId") userId: String,
     ): Response<ApiResponse<List<NoteDto>>>
@@ -84,6 +87,7 @@ interface NoteApi {
     @GET("notes/trash")
     suspend fun getTrashItems(
         @Query("q") query: String = "",
+        @Query("updatedAfter") updatedAfter: String? = null,
     ): Response<ApiResponse<List<NoteDto>>>
 
     @POST("notes/{id}/restore")
