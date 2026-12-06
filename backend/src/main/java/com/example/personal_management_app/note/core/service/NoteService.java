@@ -52,15 +52,35 @@ public class NoteService {
     private final TagMapper tagMapper;
 
     /**
-     * Create a new note using DTO
+     * Create a new note using DTO. If {@code request.id} is supplied and a note with that ID
+     * already exists for the current user, returns the existing note idempotently.
      */
     @Transactional
     public NoteDto createNote(CreateNoteRequest request) {
-        getActorOrThrow();
+        UUID actor = getActorOrThrow();
+        UUID requestedId = request.getId();
+        if (requestedId != null) {
+            Optional<Note> existing = noteRepository.findById(requestedId);
+            if (existing.isPresent()) {
+                if (actor.equals(existing.get().getCreatedBy())) {
+                    return toDtoWithTags(existing.get());
+                }
+                throw new NoteAccessDeniedException("Note ID is already in use");
+            }
+        }
+
         Note note = noteMapper.toEntity(request);
         note.setSearchText(noteSearchTextExtractor.extract(request.getTitle(), request.getContent()));
 
-        Note savedNote = noteRepository.saveAndFlush(note);
+        Note savedNote;
+        if (requestedId != null) {
+            note.setId(requestedId);
+            entityManager.persist(note);
+            entityManager.flush();
+            savedNote = note;
+        } else {
+            savedNote = noteRepository.saveAndFlush(note);
+        }
 
         if (request.getTagIds() != null) {
             noteTagService.replaceTags(savedNote.getId(), request.getTagIds());
@@ -95,6 +115,16 @@ public class NoteService {
      */
     public List<NoteDto> findAllActive() {
         return toDtoListWithTags(noteRepository.findAllActive(getActorOrThrow()));
+    }
+
+    /**
+     * Find all non-deleted notes, optionally filtered to those updated after {@code updatedAfter}.
+     */
+    public List<NoteDto> findAllActive(OffsetDateTime updatedAfter) {
+        if (updatedAfter == null) {
+            return findAllActive();
+        }
+        return toDtoListWithTags(noteRepository.findAllActiveUpdatedAfter(getActorOrThrow(), updatedAfter));
     }
 
     public List<NoteDto> findByUserId(UUID userId) {
@@ -134,9 +164,25 @@ public class NoteService {
      * Find trashed notes, optionally filtered by a query (visible text or tag name)
      */
     public List<NoteDto> findAllTrashed(String query) {
-        List<Note> trashed = (query == null || query.isBlank())
-            ? noteRepository.findAllTrashed(getActorOrThrow())
-            : noteRepository.searchTrashed(getActorOrThrow(), query.trim());
+        return findAllTrashed(query, null);
+    }
+
+    /**
+     * Find trashed notes, optionally filtered by a query and/or {@code updatedAfter}.
+     */
+    public List<NoteDto> findAllTrashed(String query, OffsetDateTime updatedAfter) {
+        UUID actor = getActorOrThrow();
+        boolean hasQuery = query != null && !query.isBlank();
+        List<Note> trashed;
+        if (updatedAfter == null) {
+            trashed = hasQuery
+                ? noteRepository.searchTrashed(actor, query.trim())
+                : noteRepository.findAllTrashed(actor);
+        } else {
+            trashed = hasQuery
+                ? noteRepository.searchTrashedUpdatedAfter(actor, query.trim(), updatedAfter)
+                : noteRepository.findAllTrashedUpdatedAfter(actor, updatedAfter);
+        }
 
         return toDtoListWithTags(trashed);
     }
@@ -274,8 +320,17 @@ public class NoteService {
      */
     @Transactional
     public NoteDto setPinned(UUID id, boolean pinned) {
+        return setPinned(id, pinned, null);
+    }
+
+    /**
+     * Pin or unpin a note, optionally enforcing optimistic locking when {@code expectedVersion} is provided.
+     */
+    @Transactional
+    public NoteDto setPinned(UUID id, boolean pinned, Long expectedVersion) {
         Note note = getNoteEntity(id);
         requireOwner(note);
+        verifyVersionIfPresent(note, expectedVersion);
 
         note.setPinned(pinned);
         Note savedNote = noteRepository.saveAndFlush(note);
@@ -288,8 +343,17 @@ public class NoteService {
      */
     @Transactional
     public NoteDto setArchived(UUID id, boolean archived) {
+        return setArchived(id, archived, null);
+    }
+
+    /**
+     * Archive or unarchive a note, optionally enforcing optimistic locking when {@code expectedVersion} is provided.
+     */
+    @Transactional
+    public NoteDto setArchived(UUID id, boolean archived, Long expectedVersion) {
         Note note = getNoteEntity(id);
         requireOwner(note);
+        verifyVersionIfPresent(note, expectedVersion);
 
         note.setArchivedAt(archived ? OffsetDateTime.now() : null);
         Note savedNote = noteRepository.saveAndFlush(note);
@@ -302,8 +366,17 @@ public class NoteService {
      */
     @Transactional
     public NoteDto setReminder(UUID id, OffsetDateTime at, ReminderRepeat repeat) {
+        return setReminder(id, at, repeat, null);
+    }
+
+    /**
+     * Set a reminder on a note, optionally enforcing optimistic locking when {@code expectedVersion} is provided.
+     */
+    @Transactional
+    public NoteDto setReminder(UUID id, OffsetDateTime at, ReminderRepeat repeat, Long expectedVersion) {
         Note note = getNoteEntity(id);
         requireOwner(note);
+        verifyVersionIfPresent(note, expectedVersion);
 
         note.setReminderAt(at);
         note.setReminderRepeat(at != null ? (repeat != null ? repeat : ReminderRepeat.ONCE) : null);
@@ -317,8 +390,17 @@ public class NoteService {
      */
     @Transactional
     public NoteDto clearReminder(UUID id) {
+        return clearReminder(id, null);
+    }
+
+    /**
+     * Clear the reminder of a note, optionally enforcing optimistic locking when {@code expectedVersion} is provided.
+     */
+    @Transactional
+    public NoteDto clearReminder(UUID id, Long expectedVersion) {
         Note note = getNoteEntity(id);
         requireOwner(note);
+        verifyVersionIfPresent(note, expectedVersion);
 
         note.setReminderAt(null);
         note.setReminderRepeat(null);
@@ -380,6 +462,12 @@ public class NoteService {
     private void requireOwner(Note note) {
         if (!getActorOrThrow().equals(note.getCreatedBy())) {
             throw new NoteAccessDeniedException("Only the note owner can perform this action");
+        }
+    }
+
+    private void verifyVersionIfPresent(Note note, Long expectedVersion) {
+        if (expectedVersion != null && expectedVersion != note.getVersion()) {
+            throw new StaleNoteVersionException();
         }
     }
 

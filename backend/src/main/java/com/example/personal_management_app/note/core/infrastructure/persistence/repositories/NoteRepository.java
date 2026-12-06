@@ -39,6 +39,9 @@ public interface NoteRepository extends JpaRepository<Note, UUID> {
     @Query("SELECT s FROM Note s WHERE " + VISIBLE + " AND s.deletedAt IS NULL ORDER BY s.pinned DESC, s.updatedAt DESC")
     List<Note> findAllActive(UUID actor);
 
+    @Query("SELECT s FROM Note s WHERE " + VISIBLE + " AND s.deletedAt IS NULL AND s.updatedAt > :updatedAfter ORDER BY s.pinned DESC, s.updatedAt DESC")
+    List<Note> findAllActiveUpdatedAfter(@Param("actor") UUID actor, @Param("updatedAfter") OffsetDateTime updatedAfter);
+
     @Query("SELECT s FROM Note s WHERE " + VISIBLE + " AND s.createdBy = :userId AND s.deletedAt IS NULL "
             + "ORDER BY s.pinned DESC, s.updatedAt DESC")
     List<Note> findActiveByUserId(UUID actor, UUID userId);
@@ -56,6 +59,9 @@ public interface NoteRepository extends JpaRepository<Note, UUID> {
 
     @Query("SELECT s FROM Note s WHERE s.createdBy = :actor AND s.deletedAt IS NOT NULL ORDER BY s.deletedAt DESC")
     List<Note> findAllTrashed(UUID actor);
+
+    @Query("SELECT s FROM Note s WHERE s.createdBy = :actor AND s.deletedAt IS NOT NULL AND s.updatedAt > :updatedAfter ORDER BY s.deletedAt DESC")
+    List<Note> findAllTrashedUpdatedAfter(@Param("actor") UUID actor, @Param("updatedAfter") OffsetDateTime updatedAfter);
 
     List<Note> findByCreatedByAndDeletedAtBefore(UUID actor, OffsetDateTime threshold);
 
@@ -83,6 +89,21 @@ public interface NoteRepository extends JpaRepository<Note, UUID> {
             ORDER BY s.deletedAt DESC
             """)
     List<Note> searchTrashed(@Param("actor") UUID actor, @Param("query") String query);
+
+    @Query("""
+            SELECT DISTINCT s FROM Note s
+            LEFT JOIN NoteTag nt ON nt.id.noteId = s.id
+            LEFT JOIN nt.tag t
+            WHERE s.createdBy = :actor AND s.deletedAt IS NOT NULL
+              AND s.updatedAt > :updatedAfter
+              AND (LOWER(s.searchText) LIKE LOWER(CONCAT('%', :query, '%'))
+                OR LOWER(t.name) LIKE LOWER(CONCAT('%', :query, '%')))
+            ORDER BY s.deletedAt DESC
+            """)
+    List<Note> searchTrashedUpdatedAfter(
+            @Param("actor") UUID actor,
+            @Param("query") String query,
+            @Param("updatedAfter") OffsetDateTime updatedAfter);
 
     // --- By tag ---
 
