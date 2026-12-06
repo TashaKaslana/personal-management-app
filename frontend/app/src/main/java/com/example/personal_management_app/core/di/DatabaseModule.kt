@@ -9,6 +9,7 @@ import com.example.personal_management_app.data.local.dao.FeedbackDao
 import com.example.personal_management_app.data.local.dao.NoteDao
 import com.example.personal_management_app.data.local.dao.TagDao
 import com.example.personal_management_app.data.local.dao.UserDao
+import com.example.personal_management_app.data.local.sync.SyncQueueDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -70,4 +71,7 @@ object DatabaseModule {
 
     @Provides
     fun provideFeedbackDao(database: AppDatabase): FeedbackDao = database.feedbackDao()
+
+    @Provides
+    fun provideSyncQueueDao(database: AppDatabase): SyncQueueDao = database.syncQueueDao()
 }
