@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -25,13 +26,15 @@ public class NoteReminderController {
     public ResponseEntity<RestApiResponse<NoteDto>> setNoteReminder(
             @PathVariable UUID id,
             @Valid @RequestBody SetReminderRequest request) {
-        NoteDto note = noteService.setReminder(id, request.getAt(), request.getRepeat());
+        NoteDto note = noteService.setReminder(id, request.getAt(), request.getRepeat(), request.getVersion());
         return RestApiResponse.success(note, "Note reminder set successfully");
     }
 
     @DeleteMapping("/{id}/reminder")
-    public ResponseEntity<RestApiResponse<NoteDto>> clearNoteReminder(@PathVariable UUID id) {
-        NoteDto note = noteService.clearReminder(id);
+    public ResponseEntity<RestApiResponse<NoteDto>> clearNoteReminder(
+            @PathVariable UUID id,
+            @RequestParam(value = "version", required = false) Long version) {
+        NoteDto note = noteService.clearReminder(id, version);
         return RestApiResponse.success(note, "Note reminder cleared successfully");
     }
 }
