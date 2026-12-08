@@ -322,4 +322,58 @@ class SyncEngineTest {
         )
         assertTrue(dao.tasks.isEmpty())
     }
+
+    @Test
+    fun syncNow_runsAllFiveDomainsInPriorityOrder() = runBlocking {
+        val sessions = SessionManager()
+        val connectivity = FakeConnectivityObserver(true)
+        val dao = InMemorySyncQueueDao()
+        val log = mutableListOf<String>()
+
+        // Enqueue in reverse priority order to prove SyncEngine sorts by domain.priority
+        listOf(
+            SyncDomain.FEEDBACK,
+            SyncDomain.USER,
+            SyncDomain.SETTING,
+            SyncDomain.NOTE,
+            SyncDomain.TAG
+        ).forEach { domain ->
+            dao.insert(
+                SyncQueueEntity(
+                    userId = "user-A",
+                    domain = domain,
+                    entityId = "entity-${domain.name}",
+                    operation = SyncOperation.UPDATE
+                )
+            )
+        }
+
+        val handlers = SyncDomain.entries.map { domain ->
+            object : DomainSyncHandler {
+                override val domain = domain
+                override suspend fun pushTask(userId: String, task: SyncQueueEntity): SyncTaskResult {
+                    log.add("push:${domain.name}")
+                    return SyncTaskResult.Success
+                }
+                override suspend fun pull(userId: String) {
+                    log.add("pull:${domain.name}")
+                }
+            }
+        }.toSet()
+
+        sessions.updateSession(UserSession("user-A", "token-A", "alice"))
+        val engine = SyncEngine(sessions, connectivity, dao, handlers)
+
+        val ok = engine.syncNow()
+
+        assertTrue(ok)
+        assertEquals(
+            listOf(
+                "push:TAG", "push:NOTE", "push:SETTING", "push:USER", "push:FEEDBACK",
+                "pull:TAG", "pull:NOTE", "pull:SETTING", "pull:USER", "pull:FEEDBACK"
+            ),
+            log
+        )
+        assertTrue(dao.tasks.isEmpty())
+    }
 }

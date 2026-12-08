@@ -3,7 +3,11 @@ package com.example.personal_management_app.core.di
 import com.example.personal_management_app.core.network.AndroidConnectivityObserver
 import com.example.personal_management_app.core.network.ConnectivityObserver
 import com.example.personal_management_app.data.sync.DomainSyncHandler
+import com.example.personal_management_app.data.sync.FeedbackSyncHandler
 import com.example.personal_management_app.data.sync.NoteSyncHandler
+import com.example.personal_management_app.data.sync.SettingSyncHandler
+import com.example.personal_management_app.data.sync.TagSyncHandler
+import com.example.personal_management_app.data.sync.UserSyncHandler
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -23,7 +27,31 @@ abstract class SyncModule {
 
     @Binds
     @IntoSet
+    abstract fun bindTagSyncHandler(
+        handler: TagSyncHandler
+    ): DomainSyncHandler
+
+    @Binds
+    @IntoSet
     abstract fun bindNoteSyncHandler(
         handler: NoteSyncHandler
+    ): DomainSyncHandler
+
+    @Binds
+    @IntoSet
+    abstract fun bindSettingSyncHandler(
+        handler: SettingSyncHandler
+    ): DomainSyncHandler
+
+    @Binds
+    @IntoSet
+    abstract fun bindUserSyncHandler(
+        handler: UserSyncHandler
+    ): DomainSyncHandler
+
+    @Binds
+    @IntoSet
+    abstract fun bindFeedbackSyncHandler(
+        handler: FeedbackSyncHandler
     ): DomainSyncHandler
 }
