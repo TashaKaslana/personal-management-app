@@ -33,8 +33,15 @@ class SyncEngine @Inject constructor(
     private val sessionManager: SessionManager,
     private val connectivityObserver: ConnectivityObserver,
     private val syncQueueDao: SyncQueueDao,
-    private val handlers: Set<@JvmSuppressWildcards DomainSyncHandler>
+    private val handlers: Set<@JvmSuppressWildcards DomainSyncHandler>,
+    private val syncScheduler: SyncScheduler
 ) {
+    constructor(
+        sessionManager: SessionManager,
+        connectivityObserver: ConnectivityObserver,
+        syncQueueDao: SyncQueueDao,
+        handlers: Set<DomainSyncHandler>
+    ) : this(sessionManager, connectivityObserver, syncQueueDao, handlers, NoOpSyncScheduler)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
 
@@ -65,14 +72,30 @@ class SyncEngine @Inject constructor(
                 }
         }
 
-        // Trigger sync when a user logs in or switches account
+        // Trigger sync when a user logs in or switches account; cancel background sync on logout
         scope.launch {
             sessionManager.sessionState
                 .collect { session ->
-                    if (session != null && connectivityObserver.isOnline.value) {
+                    if (session == null) {
+                        syncScheduler.cancelBackgroundSync()
+                    } else if (connectivityObserver.isOnline.value) {
                         triggerSync()
+                    } else if (syncQueueDao.getTasksByStatus(session.userId, SyncStatus.PENDING).isNotEmpty()) {
+                        syncScheduler.enqueueBackgroundSync()
                     }
                 }
+        }
+    }
+
+    /**
+     * Called whenever a repository enqueues a new task into `sync_queue`.
+     * Schedules durable WorkManager background sync (for offline/killed-app durability)
+     * and immediately triggers an in-app sync pass if currently online.
+     */
+    fun onTaskEnqueued(domains: Set<SyncDomain>? = null) {
+        syncScheduler.enqueueBackgroundSync()
+        if (connectivityObserver.isOnline.value) {
+            triggerSync(domains)
         }
     }
 
@@ -81,6 +104,8 @@ class SyncEngine @Inject constructor(
             syncNow(domains)
         }
     }
+
+    suspend fun syncAll(): Boolean = syncNow(domains = null)
 
     suspend fun syncNow(domains: Set<SyncDomain>? = null): Boolean {
         val session = sessionManager.sessionState.value ?: return false
@@ -155,6 +180,7 @@ class SyncEngine @Inject constructor(
                             retryCount = task.retryCount + 1,
                             lastError = result.message
                         )
+                        syncScheduler.enqueueBackgroundSync()
                         abortedByTransientOrAuth = true
                         break
                     }

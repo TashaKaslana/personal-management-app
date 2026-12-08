@@ -6,8 +6,10 @@ import com.example.personal_management_app.data.sync.DomainSyncHandler
 import com.example.personal_management_app.data.sync.FeedbackSyncHandler
 import com.example.personal_management_app.data.sync.NoteSyncHandler
 import com.example.personal_management_app.data.sync.SettingSyncHandler
+import com.example.personal_management_app.data.sync.SyncScheduler
 import com.example.personal_management_app.data.sync.TagSyncHandler
 import com.example.personal_management_app.data.sync.UserSyncHandler
+import com.example.personal_management_app.data.sync.WorkManagerSyncScheduler
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -24,6 +26,12 @@ abstract class SyncModule {
     abstract fun bindConnectivityObserver(
         impl: AndroidConnectivityObserver
     ): ConnectivityObserver
+
+    @Binds
+    @Singleton
+    abstract fun bindSyncScheduler(
+        impl: WorkManagerSyncScheduler
+    ): SyncScheduler
 
     @Binds
     @IntoSet

@@ -11,6 +11,7 @@ import com.example.personal_management_app.data.local.sync.SyncStatus
 import com.example.personal_management_app.data.sync.DomainSyncHandler
 import com.example.personal_management_app.data.sync.SyncEngine
 import com.example.personal_management_app.data.sync.SyncEvent
+import com.example.personal_management_app.data.sync.SyncScheduler
 import com.example.personal_management_app.data.sync.SyncTaskResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,9 +30,6 @@ class SyncEngineTest {
     private class FakeConnectivityObserver(initial: Boolean) : ConnectivityObserver {
         private val _online = MutableStateFlow(initial)
         override val isOnline: StateFlow<Boolean> = _online.asStateFlow()
-        fun setOnline(value: Boolean) {
-            _online.value = value
-        }
     }
 
     private class InMemorySyncQueueDao : SyncQueueDao {
@@ -375,5 +373,63 @@ class SyncEngineTest {
             log
         )
         assertTrue(dao.tasks.isEmpty())
+    }
+
+    private class FakeSyncScheduler : SyncScheduler {
+        var enqueueCount = 0
+        var cancelCount = 0
+        override fun enqueueBackgroundSync() {
+            enqueueCount++
+        }
+        override fun cancelBackgroundSync() {
+            cancelCount++
+        }
+    }
+
+    @Test
+    fun onTaskEnqueued_schedulesBackgroundSyncWhenOffline() = runBlocking {
+        val sessions = SessionManager()
+        val connectivity = FakeConnectivityObserver(false)
+        val dao = InMemorySyncQueueDao()
+        val scheduler = FakeSyncScheduler()
+
+        sessions.updateSession(UserSession("user-A", "token-A", "alice"))
+        val engine = SyncEngine(sessions, connectivity, dao, emptySet(), scheduler)
+
+        engine.onTaskEnqueued(setOf(SyncDomain.NOTE))
+
+        assertEquals(1, scheduler.enqueueCount)
+    }
+
+    @Test
+    fun syncAll_reschedulesBackgroundSyncOnRetryableError() = runBlocking {
+        val sessions = SessionManager()
+        val connectivity = FakeConnectivityObserver(true)
+        val dao = InMemorySyncQueueDao()
+        val scheduler = FakeSyncScheduler()
+
+        dao.insert(
+            SyncQueueEntity(
+                userId = "user-A",
+                domain = SyncDomain.NOTE,
+                entityId = "note-1",
+                operation = SyncOperation.CREATE
+            )
+        )
+
+        val failingHandler = object : DomainSyncHandler {
+            override val domain = SyncDomain.NOTE
+            override suspend fun pushTask(userId: String, task: SyncQueueEntity): SyncTaskResult =
+                SyncTaskResult.RetryableError("503 Service Unavailable")
+            override suspend fun pull(userId: String) = Unit
+        }
+
+        sessions.updateSession(UserSession("user-A", "token-A", "alice"))
+        val engine = SyncEngine(sessions, connectivity, dao, setOf(failingHandler), scheduler)
+
+        val ok = engine.syncAll()
+
+        assertFalse(ok)
+        assertTrue(scheduler.enqueueCount >= 1)
     }
 }
