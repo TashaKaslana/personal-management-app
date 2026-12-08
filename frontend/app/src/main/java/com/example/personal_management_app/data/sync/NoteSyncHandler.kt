@@ -1,0 +1,564 @@
+package com.example.personal_management_app.data.sync
+
+import com.example.personal_management_app.data.entities.NoteEntity
+import com.example.personal_management_app.data.entities.NoteReminder
+import com.example.personal_management_app.data.entities.ReminderRepeat
+import com.example.personal_management_app.data.local.AppDatabase
+import com.example.personal_management_app.data.local.sync.SyncDomain
+import com.example.personal_management_app.data.local.sync.SyncOperation
+import com.example.personal_management_app.data.local.sync.SyncQueueCoalescer
+import com.example.personal_management_app.data.local.sync.SyncQueueEntity
+import com.example.personal_management_app.data.local.sync.SyncState
+import com.example.personal_management_app.data.remote.ApiResponse
+import com.example.personal_management_app.data.remote.BackendApi
+import com.example.personal_management_app.data.remote.CreateNoteRequest
+import com.example.personal_management_app.data.remote.NoteDto
+import com.example.personal_management_app.data.remote.NoteTextStyleDto
+import com.example.personal_management_app.data.remote.SetArchiveStatusRequest
+import com.example.personal_management_app.data.remote.SetPinStatusRequest
+import com.example.personal_management_app.data.remote.SetReminderRequest
+import com.example.personal_management_app.data.remote.UpdateNoteRequest
+import com.example.personal_management_app.data.repositories.checkSuccess
+import com.example.personal_management_app.data.repositories.payload
+import com.example.personal_management_app.dtos.NoteTextStyle
+import com.example.personal_management_app.ui.screen.reminder.ReminderScheduler
+import kotlinx.serialization.json.Json
+import retrofit2.Response
+import java.time.Instant
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class NoteSyncHandler @Inject constructor(
+    private val db: AppDatabase,
+    private val api: BackendApi,
+    private val scheduler: ReminderScheduler
+) : DomainSyncHandler {
+
+    override val domain: SyncDomain = SyncDomain.NOTE
+
+    private val noteDao = db.noteDao()
+    private val tagDao = db.tagDao()
+    private val syncQueueDao = db.syncQueueDao()
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    override suspend fun pushTask(userId: String, task: SyncQueueEntity): SyncTaskResult {
+        return when (task.operation) {
+            SyncOperation.CREATE -> pushCreate(userId, task)
+            SyncOperation.UPDATE -> pushUpdate(userId, task)
+            SyncOperation.PIN -> pushPin(userId, task)
+            SyncOperation.ARCHIVE -> pushArchive(userId, task)
+            SyncOperation.REMINDER -> pushReminder(userId, task)
+            SyncOperation.DELETE -> pushDelete(userId, task)
+            SyncOperation.RESTORE -> pushRestore(userId, task)
+            SyncOperation.DELETE_FOREVER -> pushDeleteForever(task)
+            SyncOperation.EMPTY_TRASH -> pushEmptyTrash()
+        }
+    }
+
+    override suspend fun pull(userId: String) {
+        // Full pull of active + trashed notes so remote deletions can be reconciled cleanly.
+        // NoteApi.getAllNotes(updatedAfter) & getTrashItems(updatedAfter) are wired and ready
+        // once tombstone IDs are added for incremental delta sync.
+        val activeRemote = api.note.getAllNotes().payload()
+        val trashRemote = api.note.getTrashItems().payload()
+
+        val remoteById = linkedMapOf<String, NoteDto>()
+        activeRemote.forEach { dto -> dto.id?.let { remoteById[it] = dto } }
+        trashRemote.forEach { dto -> dto.id?.let { remoteById[it] = dto } }
+
+        val removedNotes = mutableListOf<NoteEntity>()
+        val upsertedNotes = mutableListOf<NoteEntity>()
+
+        db.runInTransaction {
+            val dirtyQueueIds = syncQueueDao.getPendingEntityIds(userId, SyncDomain.NOTE).toSet()
+            val localAll = noteDao.getAllRaw(userId)
+            val localById = localAll.associateBy { it.id }
+
+            for ((id, dto) in remoteById) {
+                val local = localById[id]
+                // Never overwrite any local note that still has unsynced local changes.
+                if (local != null && (local.syncState != SyncState.SYNCED || id in dirtyQueueIds)) {
+                    continue
+                }
+                val synced = dto.toEntity(userId, isConflictCopy = local?.isConflictCopy ?: false)
+                noteDao.insertNote(synced)
+                upsertedNotes.add(synced)
+            }
+
+            for (local in localAll) {
+                if (local.syncState == SyncState.PENDING_CREATE) {
+                    continue
+                }
+                if (local.syncState == SyncState.SYNCED &&
+                    local.id !in dirtyQueueIds &&
+                    local.id !in remoteById
+                ) {
+                    noteDao.deleteNoteById(local.id)
+                    removedNotes.add(local)
+                }
+            }
+        }
+
+        removedNotes.forEach { scheduler.cancel(it.id) }
+        scheduler.sync(upsertedNotes)
+    }
+
+    private suspend fun pushCreate(userId: String, task: SyncQueueEntity): SyncTaskResult {
+        val local = noteDao.getNoteById(task.entityId)?.takeIf { it.userId == userId }
+            ?: return SyncTaskResult.Success
+
+        val body = CreateNoteRequest(
+            id = local.id,
+            title = local.title,
+            content = local.content,
+            titleStyle = local.titleStyle.toDto(),
+            contentStyle = local.contentStyle.toDto(),
+            backgroundColor = local.backgroundColor,
+            pinned = local.isPinned,
+            reminderAt = local.reminder?.atMillis?.let { Instant.ofEpochMilli(it).toString() },
+            reminderRepeat = local.reminder?.repeat?.name?.uppercase(),
+            tagIds = resolveTagIds(userId, local)
+        )
+
+        val response = api.note.createNote(body, idempotencyKey = local.id)
+        classifyError(response)?.let { return it }
+
+        var createdDto = response.payload()
+        val createdId = requireNotNull(createdDto.id) { "Server returned note without id" }
+
+        if (local.archivedAt != null) {
+            val archiveResp = api.note.setNoteArchived(
+                createdId,
+                SetArchiveStatusRequest(archived = true, version = createdDto.version)
+            )
+            if (archiveResp.isSuccessful && archiveResp.body()?.data != null) {
+                createdDto = archiveResp.payload()
+            }
+        }
+
+        val syncedEntity = createdDto.toEntity(
+            uid = userId,
+            isConflictCopy = local.isConflictCopy
+        )
+
+        db.runInTransaction {
+            if (createdId != local.id) {
+                noteDao.deleteNoteById(local.id)
+                syncQueueDao.remapEntityId(
+                    userId = userId,
+                    domain = SyncDomain.NOTE,
+                    oldEntityId = local.id,
+                    newEntityId = createdId
+                )
+            }
+            noteDao.insertNote(syncedEntity)
+        }
+
+        if (createdId != local.id) {
+            scheduler.cancel(local.id)
+        }
+        scheduler.apply(syncedEntity)
+        return SyncTaskResult.Success
+    }
+
+    private suspend fun pushUpdate(userId: String, task: SyncQueueEntity): SyncTaskResult {
+        val local = noteDao.getNoteById(task.entityId)?.takeIf { it.userId == userId }
+            ?: return SyncTaskResult.Success
+
+        if (local.serverVersion == null) {
+            return pushCreate(userId, task)
+        }
+
+        val versionToSend = local.serverVersion
+        val response = sendUpdateRequest(userId, local, versionToSend)
+
+        return when {
+            response.isSuccessful -> {
+                val synced = response.payload().toEntity(userId, isConflictCopy = false)
+                noteDao.insertNote(synced)
+                scheduler.apply(synced)
+                SyncTaskResult.Success
+            }
+
+            response.code() == 409 -> handleVersionConflict(userId, local)
+            response.code() == 404 -> rescueNoteAsCopy(
+                userId = userId,
+                local = local,
+                eventFactory = { originalId, copyId, title ->
+                    SyncEvent.NoteRestoredAsCopy(originalId, copyId, title)
+                }
+            )
+            response.code() == 403 -> rescueNoteAsCopy(
+                userId = userId,
+                local = local,
+                eventFactory = { originalId, copyId, title ->
+                    SyncEvent.NoteAccessRevokedCopyCreated(originalId, copyId, title)
+                }
+            )
+
+            else -> classifyError(response) ?: SyncTaskResult.PermanentFailure("Update failed (${response.code()})")
+        }
+    }
+
+    private suspend fun handleVersionConflict(
+        userId: String,
+        local: NoteEntity
+    ): SyncTaskResult {
+        val remoteResp = api.note.getNoteById(local.id)
+        if (remoteResp.code() == 404) {
+            return rescueNoteAsCopy(userId, local) { originalId, copyId, title ->
+                SyncEvent.NoteRestoredAsCopy(originalId, copyId, title)
+            }
+        }
+        if (remoteResp.code() == 403) {
+            return rescueNoteAsCopy(userId, local) { originalId, copyId, title ->
+                SyncEvent.NoteAccessRevokedCopyCreated(originalId, copyId, title)
+            }
+        }
+        classifyError(remoteResp)?.let { return it }
+
+        val remote = remoteResp.payload().toEntity(userId, isConflictCopy = false)
+
+        // Case 3: Identical content (e.g. another device/collaborator only toggled pin/archive/reminder)
+        // Rebase serverVersion and retry PUT once without creating a conflict copy.
+        if (NoteConflictResolver.hasSameContent(local, remote) && remote.serverVersion != null) {
+            val rebasedLocal = local.copy(serverVersion = remote.serverVersion)
+            val retryResp = sendUpdateRequest(userId, rebasedLocal, remote.serverVersion)
+            if (retryResp.isSuccessful) {
+                val synced = retryResp.payload().toEntity(userId, isConflictCopy = false)
+                noteDao.insertNote(synced)
+                scheduler.apply(synced)
+                return SyncTaskResult.Success
+            }
+            if (retryResp.code() != 409) {
+                classifyError(retryResp)?.let { return it }
+            }
+        }
+
+        // Case 4: Conflicting content — preserve server version on original ID + save local edits as Conflict Copy.
+        val conflictCopy = NoteConflictResolver.buildConflictCopy(local, userId)
+        db.runInTransaction {
+            noteDao.insertNote(remote)
+            noteDao.insertNote(conflictCopy)
+            SyncQueueCoalescer.enqueue(
+                dao = syncQueueDao,
+                userId = userId,
+                domain = SyncDomain.NOTE,
+                entityId = conflictCopy.id,
+                operation = SyncOperation.CREATE,
+                baseVersion = null
+            )
+        }
+        scheduler.apply(remote)
+        scheduler.apply(conflictCopy)
+
+        return SyncTaskResult.ResolvedWithEvents(
+            listOf(
+                SyncEvent.NoteConflictCopyCreated(
+                    originalId = local.id,
+                    copyId = conflictCopy.id,
+                    title = conflictCopy.title
+                )
+            )
+        )
+    }
+
+    private fun rescueNoteAsCopy(
+        userId: String,
+        local: NoteEntity,
+        eventFactory: (originalId: String, copyId: String, title: String) -> SyncEvent
+    ): SyncTaskResult {
+        val copy = NoteConflictResolver.buildRescuedCopy(local, userId)
+        db.runInTransaction {
+            noteDao.deleteNoteById(local.id)
+            syncQueueDao.deleteForEntity(userId, SyncDomain.NOTE, local.id)
+            noteDao.insertNote(copy)
+            SyncQueueCoalescer.enqueue(
+                dao = syncQueueDao,
+                userId = userId,
+                domain = SyncDomain.NOTE,
+                entityId = copy.id,
+                operation = SyncOperation.CREATE,
+                baseVersion = null
+            )
+        }
+        scheduler.cancel(local.id)
+        scheduler.apply(copy)
+
+        return SyncTaskResult.ResolvedWithEvents(
+            listOf(eventFactory(local.id, copy.id, copy.title))
+        )
+    }
+
+    private suspend fun pushPin(userId: String, task: SyncQueueEntity): SyncTaskResult {
+        val local = noteDao.getNoteById(task.entityId)?.takeIf { it.userId == userId }
+            ?: return SyncTaskResult.Success
+        val pinned = task.payloadJson
+            ?.let { runCatching { json.decodeFromString<PinPayload>(it).pinned }.getOrNull() }
+            ?: local.isPinned
+
+        val response = api.note.setNotePinned(
+            task.entityId,
+            SetPinStatusRequest(pinned = pinned, version = local.serverVersion)
+        )
+        return handleLifecycleResponse(userId, task, local, response) { latestVersion ->
+            api.note.setNotePinned(
+                task.entityId,
+                SetPinStatusRequest(pinned = pinned, version = latestVersion)
+            )
+        }
+    }
+
+    private suspend fun pushArchive(userId: String, task: SyncQueueEntity): SyncTaskResult {
+        val local = noteDao.getNoteById(task.entityId)?.takeIf { it.userId == userId }
+            ?: return SyncTaskResult.Success
+        val archived = task.payloadJson
+            ?.let { runCatching { json.decodeFromString<ArchivePayload>(it).archived }.getOrNull() }
+            ?: (local.archivedAt != null)
+
+        val response = api.note.setNoteArchived(
+            task.entityId,
+            SetArchiveStatusRequest(archived = archived, version = local.serverVersion)
+        )
+        return handleLifecycleResponse(userId, task, local, response) { latestVersion ->
+            api.note.setNoteArchived(
+                task.entityId,
+                SetArchiveStatusRequest(archived = archived, version = latestVersion)
+            )
+        }
+    }
+
+    private suspend fun pushReminder(userId: String, task: SyncQueueEntity): SyncTaskResult {
+        val local = noteDao.getNoteById(task.entityId)?.takeIf { it.userId == userId }
+            ?: return SyncTaskResult.Success
+        val reminder = task.payloadJson
+            ?.let { runCatching { json.decodeFromString<ReminderPayload>(it).reminder }.getOrNull() }
+            ?: local.reminder
+
+        val response = sendReminderRequest(task.entityId, reminder, local.serverVersion)
+        return handleLifecycleResponse(userId, task, local, response) { latestVersion ->
+            sendReminderRequest(task.entityId, reminder, latestVersion)
+        }
+    }
+
+    private suspend fun sendReminderRequest(
+        noteId: String,
+        reminder: NoteReminder?,
+        version: Long?
+    ): Response<ApiResponse<NoteDto>> {
+        return if (reminder == null) {
+            api.noteReminder.clearNoteReminder(noteId, version = version)
+        } else {
+            api.noteReminder.setNoteReminder(
+                noteId,
+                SetReminderRequest(
+                    at = Instant.ofEpochMilli(reminder.atMillis).toString(),
+                    repeat = reminder.repeat.name.uppercase(),
+                    version = version
+                )
+            )
+        }
+    }
+
+    private suspend fun handleLifecycleResponse(
+        userId: String,
+        task: SyncQueueEntity,
+        local: NoteEntity,
+        initialResponse: Response<ApiResponse<NoteDto>>,
+        retryWithVersion: suspend (Long?) -> Response<ApiResponse<NoteDto>>
+    ): SyncTaskResult {
+        var response = initialResponse
+
+        // Backend enforces optimistic locking on pin/archive/reminder when version is supplied.
+        // On 409 Conflict, fetch latest remote version and retry the metadata mutation once.
+        if (response.code() == 409) {
+            val remoteResp = api.note.getNoteById(local.id)
+            if (remoteResp.isSuccessful) {
+                val latestVersion = remoteResp.payload().version
+                response = retryWithVersion(latestVersion)
+            } else if (remoteResp.code() == 403 || remoteResp.code() == 404) {
+                response = remoteResp
+            } else {
+                classifyError(remoteResp)?.let { return it }
+            }
+        }
+
+        return when {
+            response.isSuccessful -> {
+                val dto = response.payload()
+                val hasMoreTasks = syncQueueDao
+                    .getPendingForEntity(userId, SyncDomain.NOTE, task.entityId)
+                    .any { it.id != task.id }
+                if (hasMoreTasks) {
+                    noteDao.updateSyncMetadata(
+                        noteId = local.id,
+                        syncState = local.syncState,
+                        serverVersion = dto.version ?: local.serverVersion
+                    )
+                } else {
+                    val synced = dto.toEntity(userId, isConflictCopy = local.isConflictCopy)
+                    noteDao.insertNote(synced)
+                    scheduler.apply(synced)
+                }
+                SyncTaskResult.Success
+            }
+
+            response.code() == 403 -> rescueNoteAsCopy(userId, local) { originalId, copyId, title ->
+                SyncEvent.NoteAccessRevokedCopyCreated(originalId, copyId, title)
+            }
+
+            response.code() == 404 -> {
+                noteDao.deleteNoteById(local.id)
+                scheduler.cancel(local.id)
+                SyncTaskResult.Success
+            }
+
+            else -> classifyError(response) ?: SyncTaskResult.PermanentFailure("Sync failed (${response.code()})")
+        }
+    }
+
+    private suspend fun pushDelete(userId: String, task: SyncQueueEntity): SyncTaskResult {
+        val response = api.note.deleteNote(task.entityId)
+        return when {
+            response.isSuccessful || response.code() == 404 -> {
+                val local = noteDao.getNoteById(task.entityId)?.takeIf { it.userId == userId }
+                if (local != null) {
+                    noteDao.updateSyncMetadata(
+                        noteId = local.id,
+                        syncState = SyncState.SYNCED,
+                        serverVersion = local.serverVersion
+                    )
+                }
+                scheduler.cancel(task.entityId)
+                SyncTaskResult.Success
+            }
+
+            response.code() == 403 -> {
+                noteDao.deleteNoteById(task.entityId)
+                scheduler.cancel(task.entityId)
+                SyncTaskResult.Success
+            }
+
+            else -> classifyError(response) ?: SyncTaskResult.PermanentFailure("Delete failed (${response.code()})")
+        }
+    }
+
+    private suspend fun pushRestore(userId: String, task: SyncQueueEntity): SyncTaskResult {
+        val response = api.note.restoreNote(task.entityId)
+        return when {
+            response.isSuccessful -> {
+                val synced = response.payload().toEntity(userId, isConflictCopy = false)
+                noteDao.insertNote(synced)
+                scheduler.apply(synced)
+                SyncTaskResult.Success
+            }
+
+            response.code() in setOf(403, 404) -> {
+                noteDao.deleteNoteById(task.entityId)
+                scheduler.cancel(task.entityId)
+                SyncTaskResult.Success
+            }
+
+            else -> classifyError(response) ?: SyncTaskResult.PermanentFailure("Restore failed (${response.code()})")
+        }
+    }
+
+    private suspend fun pushDeleteForever(task: SyncQueueEntity): SyncTaskResult {
+        val response = api.note.deleteNotePermanently(task.entityId)
+        return when {
+            response.isSuccessful || response.code() in setOf(403, 404) -> {
+                noteDao.deleteNoteById(task.entityId)
+                scheduler.cancel(task.entityId)
+                SyncTaskResult.Success
+            }
+
+            else -> classifyError(response)
+                ?: SyncTaskResult.PermanentFailure("Permanent delete failed (${response.code()})")
+        }
+    }
+
+    private suspend fun pushEmptyTrash(): SyncTaskResult {
+        val response = api.note.emptyTrash()
+        classifyError(response)?.let { return it }
+        response.checkSuccess()
+        return SyncTaskResult.Success
+    }
+
+    private suspend fun sendUpdateRequest(
+        userId: String,
+        note: NoteEntity,
+        version: Long
+    ): Response<ApiResponse<NoteDto>> {
+        val body = UpdateNoteRequest(
+            title = note.title,
+            content = note.content,
+            titleStyle = note.titleStyle.toDto(),
+            contentStyle = note.contentStyle.toDto(),
+            backgroundColor = note.backgroundColor,
+            pinned = note.isPinned,
+            reminderAt = note.reminder?.atMillis?.let { Instant.ofEpochMilli(it).toString() },
+            reminderRepeat = note.reminder?.repeat?.name?.uppercase(),
+            tagIds = resolveTagIds(userId, note),
+            version = version
+        )
+        return api.note.updateNote(note.id, body)
+    }
+
+    private fun resolveTagIds(userId: String, note: NoteEntity): List<String> {
+        return note.tags.mapNotNull { name ->
+            tagDao.getTagByName(userId, name)?.id
+        }
+    }
+
+    private fun <T> classifyError(response: Response<ApiResponse<T>>): SyncTaskResult? {
+        if (response.isSuccessful) {
+            if (response.body()?.success == false) {
+                return SyncTaskResult.PermanentFailure(response.body()?.message ?: "Máy chủ từ chối yêu cầu")
+            }
+            return null
+        }
+        return when {
+            response.code() == 401 -> SyncTaskResult.AuthError("Phiên đăng nhập đã hết hạn")
+            response.code() >= 500 -> SyncTaskResult.RetryableError("Lỗi máy chủ (${response.code()})")
+            else -> SyncTaskResult.PermanentFailure("Lỗi HTTP ${response.code()}")
+        }
+    }
+
+    private fun NoteTextStyleDto?.toStyle() = NoteTextStyle(
+        fontSize = this?.fontSize ?: 16f,
+        bold = this?.bold ?: false,
+        italic = this?.italic ?: false,
+        underline = this?.underline ?: false
+    )
+
+    private fun NoteTextStyle.toDto() = NoteTextStyleDto(fontSize, bold, italic, underline)
+
+    private fun NoteDto.toEntity(uid: String, isConflictCopy: Boolean) = NoteEntity(
+        id = requireNotNull(id) { "NoteDto missing id" },
+        userId = uid,
+        title = title.orEmpty(),
+        titleStyle = titleStyle.toStyle(),
+        content = content.orEmpty(),
+        contentStyle = contentStyle.toStyle(),
+        tags = tags.orEmpty().mapNotNull { it.name },
+        backgroundColor = backgroundColor ?: "0xFFFFF8D6",
+        isPinned = pinned == true,
+        archivedAt = archivedAt?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() },
+        deletedAt = deletedAt?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() },
+        reminder = reminderAt?.let { at ->
+            runCatching {
+                NoteReminder(
+                    atMillis = Instant.parse(at).toEpochMilli(),
+                    repeat = ReminderRepeat.entries.firstOrNull {
+                        it.name.equals(reminderRepeat, ignoreCase = true)
+                    } ?: ReminderRepeat.Once
+                )
+            }.getOrNull()
+        },
+        serverVersion = version,
+        syncState = SyncState.SYNCED,
+        updatedAtLocal = System.currentTimeMillis(),
+        isConflictCopy = isConflictCopy
+    )
+}
