@@ -3,6 +3,7 @@ package com.example.personal_management_app.data.local.entities
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.example.personal_management_app.data.entities.ProfileEntity
+import com.example.personal_management_app.data.local.sync.SyncState
 import java.util.Date
 
 @Entity(tableName = "users")
@@ -16,7 +17,8 @@ data class UserEntity(
     val role: String = "Student",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val deletedAt: Long? = null
+    val deletedAt: Long? = null,
+    val syncState: SyncState = SyncState.SYNCED
 ) {
     fun toProfileEntity(): ProfileEntity {
         return ProfileEntity(
