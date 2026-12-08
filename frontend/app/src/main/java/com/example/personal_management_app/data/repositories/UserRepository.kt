@@ -109,8 +109,8 @@ class UserRepository @Inject constructor(
             found = true
         }
 
-        if (found && syncEngine.isOnline.value) {
-            syncEngine.triggerSync(setOf(SyncDomain.USER))
+        if (found) {
+            syncEngine.onTaskEnqueued(setOf(SyncDomain.USER))
         }
         return found
     }

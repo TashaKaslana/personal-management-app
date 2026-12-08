@@ -164,8 +164,6 @@ class TagRepository @Inject constructor(
     fun noteCount(name: String): Int = noteRepository.countByTag(name)
 
     private fun triggerSyncIfOnline() {
-        if (syncEngine.isOnline.value) {
-            syncEngine.triggerSync(setOf(SyncDomain.TAG))
-        }
+        syncEngine.onTaskEnqueued(setOf(SyncDomain.TAG))
     }
 }

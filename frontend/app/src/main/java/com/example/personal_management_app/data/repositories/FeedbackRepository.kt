@@ -68,8 +68,8 @@ class FeedbackRepository @Inject constructor(
             }
         }
 
-        if (authenticatedUid != null && syncEngine.isOnline.value) {
-            syncEngine.triggerSync(setOf(SyncDomain.FEEDBACK))
+        if (authenticatedUid != null) {
+            syncEngine.onTaskEnqueued(setOf(SyncDomain.FEEDBACK))
         }
         return true
     }

@@ -71,9 +71,7 @@ class SettingRepository @Inject constructor(
             )
         }
 
-        if (syncEngine.isOnline.value) {
-            syncEngine.triggerSync(setOf(SyncDomain.SETTING))
-        }
+        syncEngine.onTaskEnqueued(setOf(SyncDomain.SETTING))
     }
 
     companion object {

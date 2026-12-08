@@ -428,9 +428,7 @@ class NoteRepository @Inject constructor(
     }
 
     private fun triggerSyncIfOnline() {
-        if (syncEngine.isOnline.value) {
-            syncEngine.triggerSync(setOf(SyncDomain.NOTE))
-        }
+        syncEngine.onTaskEnqueued(setOf(SyncDomain.NOTE))
     }
 
     companion object {
