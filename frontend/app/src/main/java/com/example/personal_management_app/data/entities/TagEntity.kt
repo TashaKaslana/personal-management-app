@@ -2,13 +2,15 @@ package com.example.personal_management_app.data.entities
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import com.example.personal_management_app.data.local.sync.SyncState
 
 @Entity(tableName = "tags")
 data class TagEntity(
     @PrimaryKey val id: String,
     val userId: String = "",
     val name: String,
-    val color: String
+    val color: String,
+    val syncState: SyncState = SyncState.SYNCED
 )
 
 val tagColors = listOf(
