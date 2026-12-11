@@ -2,7 +2,7 @@
 
 ## 1. Project Overview
 - **Purpose:** Personal note management backend application.
-- **Stack:** Java 17, Spring Boot 4.1.1, Gradle, PostgreSQL.
+- **Stack:** Java 25, Spring Boot 4.1.1, Gradle, PostgreSQL.
 - **Core Libraries:** Spring Data JPA, Flyway, Spring Security, JJWT (`0.12.6`), Spring WebMVC, Jakarta Validation, 
 Quartz, Spring Mail, Lombok, MapStruct (`1.6.3`), Testcontainers (PostgreSQL).
 
