@@ -1,5 +1,7 @@
 package com.example.personal_management_app.ui.screen.note_screen
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -66,8 +68,11 @@ fun NoteEditScreen(
     viewModel: NoteEditViewModel = hiltViewModel(),
     tagViewModel: TagViewModel = hiltViewModel()
 ) {
+    val saveScope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val note = viewModel.note
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val readOnly = note?.archivedAt != null || note?.deletedAt != null
     val tags by tagViewModel.tags.collectAsStateWithLifecycle()
     val tagColors = remember(tags) { tags.associate { it.name to it.color } }
@@ -108,10 +113,22 @@ fun NoteEditScreen(
                                     if (note.deletedAt != null) "trash_screen" else "archive_screen"
                                 )
                             }
-                        } else {
-                            viewModel.upsertNote()
-                            if (!navController.popBackStack()) {
-                                navController.navigate("note_screen")
+                        } else if (!saving) {
+                            saving = true
+                            saveScope.launch {
+                                try {
+                                    viewModel.saveDraft()
+                                    if (!isOnline) {
+                                        Toast.makeText(
+                                            context,
+                                            "Đã lưu ngoại tuyến, sẽ tự đồng bộ khi có mạng",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    if (!navController.popBackStack()) navController.navigate("note_screen")
+                                } finally {
+                                    saving = false
+                                }
                             }
                         }
                     },
@@ -131,7 +148,7 @@ fun NoteEditScreen(
 
                 if (readOnly) {
                     if (note.deletedAt != null) {
-                        val deletedTime = note.deletedAt ?: System.currentTimeMillis()
+                        val deletedTime = note.deletedAt
                         val dateFormatted = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(deletedTime))
                         val retentionMs = 30L * 24L * 60L * 60L * 1000L
                         val oneDayMs = 24L * 60L * 60L * 1000L

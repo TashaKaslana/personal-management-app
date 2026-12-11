@@ -8,11 +8,11 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import com.example.personal_management_app.dtos.NoteEditDto
-import com.example.personal_management_app.entities.NoteReminder
+import com.example.personal_management_app.data.entities.NoteReminder
 import com.example.personal_management_app.dtos.NoteTextStyle
-import com.example.personal_management_app.mapper.NoteMapper
-import com.example.personal_management_app.repositories.NoteRepository
-import com.example.personal_management_app.ui.screen.reminder.ReminderScheduler
+import com.example.personal_management_app.data.mapper.NoteMapper
+import com.example.personal_management_app.data.repositories.NoteRepository
+import com.example.personal_management_app.data.sync.SyncEngine
 import com.example.personal_management_app.ui.components.note.NoteBlock
 import com.example.personal_management_app.ui.components.note.NoteCaret
 import com.example.personal_management_app.ui.components.note.NoteHeading
@@ -38,9 +38,10 @@ import java.util.UUID
 class NoteEditViewModel @Inject constructor(
     private val mapper: NoteMapper,
     private val noteRepository: NoteRepository,
-    private val reminderScheduler: ReminderScheduler,
+    private val syncEngine: SyncEngine,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
+    val isOnline get() = syncEngine.isOnline
     private val noteId: String? = savedStateHandle.get<String>("noteId")
 
     var newNote: NoteEditDto = NoteEditDto(
@@ -59,7 +60,7 @@ class NoteEditViewModel @Inject constructor(
         private set
 
     var note: NoteEditDto? by mutableStateOf(
-        if (noteId != null) checkNotNull(mapper.toEditDto(noteRepository.get(noteId))) else newNote
+        if (noteId != null) mapper.toEditDto(noteRepository.get(noteId)) else newNote
     )
         private set
 
@@ -253,7 +254,6 @@ class NoteEditViewModel @Inject constructor(
         note = note?.copy(reminder = reminder)
         if (noteId != null) {
             noteRepository.setReminder(noteId, reminder)
-            noteRepository.get(noteId)?.let { reminderScheduler.apply(it) }
         }
     }
 
@@ -261,7 +261,6 @@ class NoteEditViewModel @Inject constructor(
         note = note?.copy(reminder = null)
         if (noteId != null) {
             noteRepository.setReminder(noteId, null)
-            reminderScheduler.cancel(noteId)
         }
     }
 
@@ -273,30 +272,22 @@ class NoteEditViewModel @Inject constructor(
 
         if (noteId != null) {
             noteRepository.setArchived(noteId, newArchivedAt)
-            noteRepository.get(noteId)?.let { reminderScheduler.apply(it) }
         }
     }
 
-    fun upsertNote() {
+    fun saveTagsIfExisting() {
+        if (noteId != null) mapper.toEntity(note)?.let(noteRepository::update)
+    }
+
+    suspend fun saveDraft() {
         val entity = mapper.toEntity(note) ?: return
-
-        if (entity.title == newNote.title && entity.content == newNote.content) {
-            return
-        }
-
-        if (noteId == null) {
-            noteRepository.insert(entity)
-        }
-
-        noteRepository.update(entity)
-        reminderScheduler.apply(entity)
+        if (noteId == null && entity.title == newNote.title && entity.content == newNote.content) return
+        noteRepository.saveDraft(entity, noteId == null)
     }
-
 
     fun delete() {
         if (noteId != null && noteId != newNote.id) {
             noteRepository.delete(noteId)
-            reminderScheduler.cancel(noteId)
         }
 
         note = note?.copy(deletedAt = System.currentTimeMillis())
@@ -312,7 +303,6 @@ class NoteEditViewModel @Inject constructor(
     fun deleteForever() {
         if (noteId != null && noteId != newNote.id) {
             noteRepository.deleteForever(noteId)
-            reminderScheduler.cancel(noteId)
             note = null
         }
     }

@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 fun MainLayout(
     navController: NavController,
     currentTab: Int = 0,
+    snackbarHost: @Composable () -> Unit = {},
     topBar: @Composable (onMenuClick: () -> Unit) -> Unit = { onMenuClick ->
         MainTopBar(navController = navController, onMenuClick = onMenuClick)
     },
@@ -38,6 +39,7 @@ fun MainLayout(
         }
     ) {
         Scaffold(
+            snackbarHost = snackbarHost,
             topBar = {
                 topBar {
                     coroutineScope.launch {

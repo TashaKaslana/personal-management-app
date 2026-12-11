@@ -6,7 +6,8 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
-import com.example.personal_management_app.entities.NoteEntity
+import com.example.personal_management_app.data.entities.NoteEntity
+import com.example.personal_management_app.data.local.sync.SyncState
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -55,4 +56,27 @@ interface NoteDao {
 
     @Query("SELECT * FROM notes WHERE userId = :userId")
     fun getAllRaw(userId: String): List<NoteEntity>
+
+    @Query("SELECT * FROM notes WHERE userId = :userId AND syncState = :syncState")
+    fun getNotesBySyncState(userId: String, syncState: SyncState): List<NoteEntity>
+
+    @Query("SELECT * FROM notes WHERE userId = :userId AND syncState != 'SYNCED'")
+    fun getDirtyNotes(userId: String): List<NoteEntity>
+
+    @Query(
+        """
+        UPDATE notes
+        SET syncState = :syncState, serverVersion = :serverVersion, updatedAtLocal = :updatedAtLocal
+        WHERE id = :noteId
+        """
+    )
+    fun updateSyncMetadata(
+        noteId: String,
+        syncState: SyncState,
+        serverVersion: Long?,
+        updatedAtLocal: Long = System.currentTimeMillis()
+    )
+
+    @Query("DELETE FROM notes WHERE id IN (:ids)")
+    fun deleteNotesByIds(ids: List<String>)
 }

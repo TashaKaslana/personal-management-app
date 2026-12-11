@@ -9,18 +9,21 @@ import com.example.personal_management_app.data.local.dao.NoteDao
 import com.example.personal_management_app.data.local.dao.TagDao
 import com.example.personal_management_app.data.local.dao.UserDao
 import com.example.personal_management_app.data.local.entities.UserEntity
-import com.example.personal_management_app.entities.FeedbackEntity
-import com.example.personal_management_app.entities.NoteEntity
-import com.example.personal_management_app.entities.TagEntity
+import com.example.personal_management_app.data.local.sync.SyncQueueDao
+import com.example.personal_management_app.data.local.sync.SyncQueueEntity
+import com.example.personal_management_app.data.entities.FeedbackEntity
+import com.example.personal_management_app.data.entities.NoteEntity
+import com.example.personal_management_app.data.entities.TagEntity
 
 @Database(
     entities = [
         NoteEntity::class,
         TagEntity::class,
         UserEntity::class,
-        FeedbackEntity::class
+        FeedbackEntity::class,
+        SyncQueueEntity::class
     ],
-    version = 3,
+    version = 5,
     exportSchema = false
 )
 @TypeConverters(RoomConverters::class)
@@ -29,4 +32,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun tagDao(): TagDao
     abstract fun userDao(): UserDao
     abstract fun feedbackDao(): FeedbackDao
+    abstract fun syncQueueDao(): SyncQueueDao
 }

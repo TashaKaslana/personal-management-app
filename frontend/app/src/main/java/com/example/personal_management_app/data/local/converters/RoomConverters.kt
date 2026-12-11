@@ -2,8 +2,11 @@ package com.example.personal_management_app.data.local.converters
 
 import androidx.room.TypeConverter
 import com.example.personal_management_app.dtos.NoteTextStyle
-import com.example.personal_management_app.entities.NoteReminder
-import kotlinx.serialization.encodeToString
+import com.example.personal_management_app.data.entities.NoteReminder
+import com.example.personal_management_app.data.local.sync.SyncDomain
+import com.example.personal_management_app.data.local.sync.SyncOperation
+import com.example.personal_management_app.data.local.sync.SyncState
+import com.example.personal_management_app.data.local.sync.SyncStatus
 import kotlinx.serialization.json.Json
 import java.util.Date
 
@@ -51,4 +54,32 @@ class RoomConverters {
 
     @TypeConverter
     fun toDate(timestamp: Long?): Date? = timestamp?.let { Date(it) }
+
+    @TypeConverter
+    fun fromSyncDomain(value: SyncDomain): String = value.name
+
+    @TypeConverter
+    fun toSyncDomain(value: String): SyncDomain =
+        runCatching { SyncDomain.valueOf(value) }.getOrDefault(SyncDomain.NOTE)
+
+    @TypeConverter
+    fun fromSyncOperation(value: SyncOperation): String = value.name
+
+    @TypeConverter
+    fun toSyncOperation(value: String): SyncOperation =
+        runCatching { SyncOperation.valueOf(value) }.getOrDefault(SyncOperation.UPDATE)
+
+    @TypeConverter
+    fun fromSyncStatus(value: SyncStatus): String = value.name
+
+    @TypeConverter
+    fun toSyncStatus(value: String): SyncStatus =
+        runCatching { SyncStatus.valueOf(value) }.getOrDefault(SyncStatus.PENDING)
+
+    @TypeConverter
+    fun fromSyncState(value: SyncState): String = value.name
+
+    @TypeConverter
+    fun toSyncState(value: String): SyncState =
+        runCatching { SyncState.valueOf(value) }.getOrDefault(SyncState.SYNCED)
 }
