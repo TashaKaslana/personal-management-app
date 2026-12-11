@@ -54,9 +54,9 @@ class UserRepository @Inject constructor(
             username = dto.username.orEmpty(),
             avatar = userDao.getUserById(id)?.avatar ?: dto.avatarUrl,
             role = dto.role?.name.orEmpty(),
-            createdAt = dto.createdAt?.let { Instant.parse(it).toEpochMilli() }
+            createdAt = dto.createdAt?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
                 ?: System.currentTimeMillis(),
-            updatedAt = dto.updatedAt?.let { Instant.parse(it).toEpochMilli() }
+            updatedAt = dto.updatedAt?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
                 ?: System.currentTimeMillis(),
             syncState = SyncState.SYNCED
         )
