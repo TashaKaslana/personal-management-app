@@ -6,14 +6,27 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,10 +45,12 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import com.example.personal_management_app.data.sync.SyncEvent
 import com.example.personal_management_app.dtos.toCompose
 import com.example.personal_management_app.ui.components.main_layout.MainTopBar
 import com.example.personal_management_app.ui.components.note.NoteContentPreview
 import com.example.personal_management_app.ui.components.note.NoteHeading
+import com.example.personal_management_app.ui.components.note.NoteSyncIndicators
 import com.example.personal_management_app.ui.components.note.NoteThemedSurface
 import com.example.personal_management_app.ui.components.note.buildStyledText
 import com.example.personal_management_app.ui.components.note.loadTitleSpans
@@ -54,9 +69,36 @@ fun NoteScreen(
 ) {
     var searchQuery by remember { mutableStateOf("") }
     val notes by viewModel.notes.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val tags by tagViewModel.tags.collectAsStateWithLifecycle()
     val tagColors = remember(tags) { tags.associate { it.name to it.color } }
+    val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(tags) { viewModel.loadNotes() }
+
+    LaunchedEffect(Unit) {
+        viewModel.syncEvents.collect { event ->
+            val message = when (event) {
+                is SyncEvent.NoteConflictCopyCreated ->
+                    "Phát hiện xung đột: đã tạo bản sao \"${event.title}\""
+                is SyncEvent.NoteRestoredAsCopy ->
+                    "Ghi chú đã bị xóa trên máy chủ — đã lưu bản sao \"${event.title}\""
+                is SyncEvent.NoteAccessRevokedCopyCreated ->
+                    "Quyền truy cập đã bị thu hồi — đã lưu bản sao cá nhân \"${event.title}\""
+                is SyncEvent.AuthExpired ->
+                    event.message
+                is SyncEvent.SyncFailed ->
+                    "Đồng bộ thất bại: ${event.message}"
+                is SyncEvent.SyncCompleted -> null
+            }
+            if (message != null) {
+                snackbarHostState.showSnackbar(
+                    message = message,
+                    duration = SnackbarDuration.Long
+                )
+            }
+        }
+    }
 
     val notesList = remember(notes, searchQuery) {
         viewModel.filterNotes(archived = false, query = searchQuery)
@@ -65,6 +107,7 @@ fun NoteScreen(
     MainLayout(
         navController = navController,
         currentTab = 0,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = { onMenuClick ->
             MainTopBar(
                 navController = navController,
@@ -80,6 +123,41 @@ fun NoteScreen(
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp)
         ) {
+            if (isSyncing) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                )
+            }
+
+            if (!isOnline) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudOff,
+                            contentDescription = "Ngoại tuyến",
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Đang ngoại tuyến — thay đổi sẽ tự động đồng bộ khi có mạng",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
 
             if (notesList.isEmpty()) {
@@ -173,6 +251,12 @@ fun NoteScreen(
                                         }
                                     }
                                 }
+                                NoteSyncIndicators(
+                                    syncState = note.syncState,
+                                    isConflictCopy = note.isConflictCopy,
+                                    contentColor = contentColor,
+                                    modifier = Modifier.padding(top = 6.dp)
+                                )
                             }
                         }
                     }

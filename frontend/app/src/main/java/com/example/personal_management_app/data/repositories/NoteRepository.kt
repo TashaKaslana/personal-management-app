@@ -3,58 +3,46 @@ package com.example.personal_management_app.data.repositories
 import com.example.personal_management_app.core.service.SessionManager
 import com.example.personal_management_app.data.entities.NoteEntity
 import com.example.personal_management_app.data.entities.NoteReminder
-import com.example.personal_management_app.data.entities.ReminderRepeat
 import com.example.personal_management_app.data.local.AppDatabase
-import com.example.personal_management_app.data.remote.BackendApi
-import com.example.personal_management_app.data.remote.CreateNoteRequest
-import com.example.personal_management_app.data.remote.NoteDto
-import com.example.personal_management_app.data.remote.NoteTextStyleDto
-import com.example.personal_management_app.data.remote.SetArchiveStatusRequest
-import com.example.personal_management_app.data.remote.SetPinStatusRequest
-import com.example.personal_management_app.data.remote.SetReminderRequest
-import com.example.personal_management_app.data.remote.UpdateNoteRequest
-import com.example.personal_management_app.dtos.NoteTextStyle
+import com.example.personal_management_app.data.local.sync.CoalesceOutcome
+import com.example.personal_management_app.data.local.sync.SyncDomain
+import com.example.personal_management_app.data.local.sync.SyncOperation
+import com.example.personal_management_app.data.local.sync.SyncQueueCoalescer
+import com.example.personal_management_app.data.local.sync.SyncState
+import com.example.personal_management_app.data.sync.ArchivePayload
+import com.example.personal_management_app.data.sync.PinPayload
+import com.example.personal_management_app.data.sync.ReminderPayload
+import com.example.personal_management_app.data.sync.SyncEngine
 import com.example.personal_management_app.ui.screen.reminder.ReminderScheduler
 import com.example.personal_management_app.utils.matchesQuery
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import java.io.IOException
-import java.time.Instant
+import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
-import androidx.core.content.edit
 
 @Singleton
 @OptIn(ExperimentalCoroutinesApi::class)
 class NoteRepository @Inject constructor(
-    @dagger.hilt.android.qualifiers.ApplicationContext context: android.content.Context,
     private val db: AppDatabase,
-    private val api: BackendApi,
-    private val requests: RepositoryRequests,
+    private val syncEngine: SyncEngine,
     private val scheduler: ReminderScheduler,
     private val sessionManager: SessionManager
 ) {
-    private val syncPrefs = context.getSharedPreferences("pending_note_deletes", android.content.Context.MODE_PRIVATE)
-    private fun pending(uid: String) = syncPrefs.getStringSet(uid, emptySet()).orEmpty().toSet()
-
-    private suspend fun sendPendingDelete(uid: String, id: String) {
-        val response = api.note.deleteNote(id)
-        if (response.code() == 403) {
-            syncPrefs.edit { putStringSet(uid, pending(uid) - id) }
-        }
-        if (response.code() != 404) response.checkSuccess()
-        syncPrefs.edit { putStringSet(uid, pending(uid) - id)}
-    }
-
     private val noteDao = db.noteDao()
-    private val versions = mutableMapOf<String, Long>()
-    val currentUserId get() = sessionManager.sessionState.value?.userId
+    private val syncQueueDao = db.syncQueueDao()
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    val currentUserId: String?
+        get() = sessionManager.sessionState.value?.userId
 
     fun getNotesFlow(): Flow<List<NoteEntity>> = sessionManager.sessionState.flatMapLatest { session ->
-        if (session == null) flowOf(emptyList()) else {
-            requests.submit { uid -> refresh(uid) }
+        if (session == null) {
+            flowOf(emptyList())
+        } else {
+            syncEngine.triggerSync(setOf(SyncDomain.NOTE))
             noteDao.getNotesFlowByUserId(session.userId)
         }
     }
@@ -64,152 +52,386 @@ class NoteRepository @Inject constructor(
     }
 
     internal suspend fun refresh(uid: String) {
-        for (id in pending(uid)) sendPendingDelete(uid, id)
-        val prefix = "reminder:$uid:"
-        for (key in syncPrefs.all.keys.filter { it.startsWith(prefix) }) {
-            sendReminder(uid, key.removePrefix(prefix))
+        if (currentUserId == uid) {
+            syncEngine.syncNow(setOf(SyncDomain.NOTE))
         }
-        val remote = api.note.getNotesByUserId(uid).payload() + api.note.getTrashItems().payload()
-        val notes = remote.filter { it.id !in pending(uid) }.map { it.entity(uid).withPendingReminder() }
-        val ids = notes.mapTo(mutableSetOf()) { it.id }
-        val synced = syncPrefs.getStringSet("synced:$uid", emptySet()).orEmpty()
-        val removed = noteDao.getAllRaw(uid).filter { it.id in synced && it.id !in ids && it.id !in pending(uid) }
-        db.runInTransaction {
-            removed.forEach { noteDao.deleteNoteById(it.id) }
-            notes.forEach(noteDao::insertNote)
-        }
-        syncPrefs.edit { putStringSet("synced:$uid", ids + pending(uid)) }
-        remote.forEach { dto -> dto.version?.let { versions[requireNotNull(dto.id)] = it } }
-        removed.forEach { scheduler.cancel(it.id) }
-        scheduler.sync(notes)
     }
 
-    private fun NoteTextStyleDto?.style() = NoteTextStyle(this?.fontSize ?: 16f,
-        this?.bold ?: false, this?.italic ?: false, this?.underline ?: false)
-    private fun NoteTextStyle.dto() = NoteTextStyleDto(fontSize, bold, italic, underline)
-    private fun NoteDto.entity(uid: String) = NoteEntity(requireNotNull(id), uid, title.orEmpty(),
-        titleStyle.style(), content.orEmpty(), contentStyle.style(), tags.orEmpty().mapNotNull { it.name },
-        backgroundColor ?: "0xFFFFF8D6", pinned == true, archivedAt?.let { Instant.parse(it).toEpochMilli() },
-        deletedAt?.let { Instant.parse(it).toEpochMilli() }, reminderAt?.let { at ->
-            NoteReminder(Instant.parse(at).toEpochMilli(), ReminderRepeat.entries.firstOrNull {
-                it.name.equals(reminderRepeat, true)
-            } ?: ReminderRepeat.Once)
-        })
-
-    private fun store(uid: String, dto: NoteDto) {
-        if (dto.id in pending(uid)) return
-        val note = dto.entity(uid).withPendingReminder()
-        dto.version?.let { versions[note.id] = it }
-        noteDao.insertNote(note)
-        val key = "synced:$uid"
-        syncPrefs.edit {
-            putStringSet(
-                key,
-                syncPrefs.getStringSet(key, emptySet()).orEmpty() + note.id
+    fun insert(note: NoteEntity) {
+        val uid = currentUserId ?: return
+        val now = System.currentTimeMillis()
+        val entity = note.copy(
+            userId = uid,
+            serverVersion = null,
+            syncState = SyncState.PENDING_CREATE,
+            updatedAtLocal = now
+        )
+        db.runInTransaction {
+            noteDao.insertNote(entity)
+            SyncQueueCoalescer.enqueue(
+                dao = syncQueueDao,
+                userId = uid,
+                domain = SyncDomain.NOTE,
+                entityId = entity.id,
+                operation = SyncOperation.CREATE,
+                baseVersion = null,
+                now = now
             )
         }
-        scheduler.apply(note)
+        scheduler.apply(entity)
+        triggerSyncIfOnline()
     }
 
-    private fun tagIds(uid: String, note: NoteEntity) = note.tags.map { name ->
-        db.tagDao().getTagByName(uid, name)?.id ?: throw IOException("Không tìm thấy nhãn: $name")
-    }
+    suspend fun saveDraft(note: NoteEntity, isNew: Boolean) {
+        val uid = currentUserId ?: return
+        val now = System.currentTimeMillis()
+        lateinit var saved: NoteEntity
 
-    fun insert(note: NoteEntity) = requests.submit { uid -> create(uid, note) }
-
-    suspend fun saveDraft(note: NoteEntity, isNew: Boolean) = requests.execute { uid ->
-        if (isNew) create(uid, note) else replace(uid, note)
-    }
-
-    private suspend fun create(uid: String, note: NoteEntity) {
-        val body = CreateNoteRequest(note.title, note.content, note.titleStyle.dto(), note.contentStyle.dto(),
-            note.backgroundColor, note.isPinned, note.reminder?.atMillis?.let { Instant.ofEpochMilli(it).toString() },
-            note.reminder?.repeat?.name?.uppercase(), tagIds(uid, note))
-        val created = api.note.createNote(body).payload()
-        store(uid, created)
-        if (note.archivedAt != null) store(uid, api.note.setNoteArchived(requireNotNull(created.id), SetArchiveStatusRequest(true)).payload())
-    }
-
-    fun update(note: NoteEntity) = requests.submit { uid -> replace(uid, note) }
-
-    private suspend fun replace(uid: String, note: NoteEntity) {
-        val body = UpdateNoteRequest(note.title, note.content, note.titleStyle.dto(), note.contentStyle.dto(),
-            note.backgroundColor, note.isPinned, note.reminder?.atMillis?.let { Instant.ofEpochMilli(it).toString() },
-            note.reminder?.repeat?.name?.uppercase(), tagIds(uid, note), versions[note.id])
-        store(uid, api.note.updateNote(note.id, body).payload())
-    }
-
-    fun getList() = currentUserId?.let { noteDao.getNotesByUserId(it).toMutableList() } ?: mutableListOf()
-    fun getTrashItems(query: String = "") = currentUserId?.let { noteDao.getTrashNotes(it) }.orEmpty()
-        .filter { query.isBlank() || it.matchesQuery(query) }
-    fun get(noteId: String) = noteDao.getNoteById(noteId)?.takeIf { it.userId == currentUserId }
-    fun countByTag(name: String) = getList().count { name in it.tags }
-
-    fun pin(noteId: String, status: Boolean) = requests.submit { uid ->
-        store(uid, api.note.setNotePinned(noteId, SetPinStatusRequest(status)).payload())
-    }
-    fun setArchived(noteId: String, archivedAt: Long?) = requests.submit { uid ->
-        store(uid, api.note.setNoteArchived(noteId, SetArchiveStatusRequest(archivedAt != null)).payload())
-    }
-    private fun reminderKey(uid: String, id: String) = "reminder:$uid:$id"
-
-    private fun NoteEntity.withPendingReminder(): NoteEntity {
-        val encoded = syncPrefs.getString(reminderKey(userId, id), null) ?: return this
-        return copy(reminder = kotlinx.serialization.json.Json.decodeFromString<NoteReminder?>(encoded))
-    }
-
-    private suspend fun sendReminder(uid: String, id: String) {
-        val key = reminderKey(uid, id)
-        val encoded = syncPrefs.getString(key, null) ?: return
-        val reminder = kotlinx.serialization.json.Json.decodeFromString<NoteReminder?>(encoded)
-        val result = if (reminder == null) api.noteReminder.clearNoteReminder(id)
-            else api.noteReminder.setNoteReminder(id, SetReminderRequest(
-                Instant.ofEpochMilli(reminder.atMillis).toString(), reminder.repeat.name.uppercase()))
-        if (result.code() in setOf(403, 404) && syncPrefs.getString(key, null) == encoded) {
-            syncPrefs.edit { remove(key) }
+        db.runInTransaction {
+            val existing = noteDao.getNoteById(note.id)?.takeIf { it.userId == uid }
+            if (isNew || existing == null) {
+                saved = note.copy(
+                    userId = uid,
+                    serverVersion = null,
+                    syncState = SyncState.PENDING_CREATE,
+                    updatedAtLocal = now
+                )
+                noteDao.insertNote(saved)
+                SyncQueueCoalescer.enqueue(
+                    dao = syncQueueDao,
+                    userId = uid,
+                    domain = SyncDomain.NOTE,
+                    entityId = saved.id,
+                    operation = SyncOperation.CREATE,
+                    baseVersion = null,
+                    now = now
+                )
+            } else {
+                val nextSyncState = if (existing.syncState == SyncState.PENDING_CREATE) {
+                    SyncState.PENDING_CREATE
+                } else {
+                    SyncState.PENDING_UPDATE
+                }
+                saved = note.copy(
+                    userId = uid,
+                    serverVersion = existing.serverVersion,
+                    syncState = nextSyncState,
+                    updatedAtLocal = now,
+                    isConflictCopy = existing.isConflictCopy
+                )
+                noteDao.insertNote(saved)
+                SyncQueueCoalescer.enqueue(
+                    dao = syncQueueDao,
+                    userId = uid,
+                    domain = SyncDomain.NOTE,
+                    entityId = saved.id,
+                    operation = SyncOperation.UPDATE,
+                    baseVersion = existing.serverVersion,
+                    now = now
+                )
+            }
         }
-        val dto = result.payload()
-        if (syncPrefs.getString(key, null) == encoded) {
-            syncPrefs.edit { remove(key) }
-            store(uid, dto)
+
+        scheduler.apply(saved)
+        triggerSyncIfOnline()
+    }
+
+    fun update(note: NoteEntity) {
+        val uid = currentUserId ?: return
+        val now = System.currentTimeMillis()
+        lateinit var saved: NoteEntity
+
+        db.runInTransaction {
+            val existing = noteDao.getNoteById(note.id)?.takeIf { it.userId == uid }
+            val nextSyncState = when (existing?.syncState) {
+                null, SyncState.PENDING_CREATE -> SyncState.PENDING_CREATE
+                else -> SyncState.PENDING_UPDATE
+            }
+            val operation = if (nextSyncState == SyncState.PENDING_CREATE) {
+                SyncOperation.CREATE
+            } else {
+                SyncOperation.UPDATE
+            }
+            saved = note.copy(
+                userId = uid,
+                serverVersion = existing?.serverVersion,
+                syncState = nextSyncState,
+                updatedAtLocal = now,
+                isConflictCopy = existing?.isConflictCopy ?: note.isConflictCopy
+            )
+            noteDao.insertNote(saved)
+            SyncQueueCoalescer.enqueue(
+                dao = syncQueueDao,
+                userId = uid,
+                domain = SyncDomain.NOTE,
+                entityId = saved.id,
+                operation = operation,
+                baseVersion = existing?.serverVersion,
+                now = now
+            )
+        }
+
+        scheduler.apply(saved)
+        triggerSyncIfOnline()
+    }
+
+    fun getList(): MutableList<NoteEntity> =
+        currentUserId?.let { noteDao.getNotesByUserId(it).toMutableList() } ?: mutableListOf()
+
+    fun getTrashItems(query: String = ""): List<NoteEntity> =
+        currentUserId?.let { noteDao.getTrashNotes(it) }.orEmpty()
+            .filter { query.isBlank() || it.matchesQuery(query) }
+
+    fun get(noteId: String): NoteEntity? =
+        noteDao.getNoteById(noteId)?.takeIf { it.userId == currentUserId }
+
+    fun countByTag(name: String): Int = getList().count { name in it.tags }
+
+    fun pin(noteId: String, status: Boolean) {
+        val uid = currentUserId ?: return
+        val now = System.currentTimeMillis()
+        var updated = false
+
+        db.runInTransaction {
+            val existing = noteDao.getNoteById(noteId)?.takeIf { it.userId == uid } ?: return@runInTransaction
+            val nextSyncState = if (existing.syncState == SyncState.PENDING_CREATE) {
+                SyncState.PENDING_CREATE
+            } else {
+                SyncState.PENDING_UPDATE
+            }
+            noteDao.updateNote(
+                existing.copy(
+                    isPinned = status,
+                    syncState = nextSyncState,
+                    updatedAtLocal = now
+                )
+            )
+            SyncQueueCoalescer.enqueue(
+                dao = syncQueueDao,
+                userId = uid,
+                domain = SyncDomain.NOTE,
+                entityId = noteId,
+                operation = SyncOperation.PIN,
+                payloadJson = json.encodeToString(PinPayload(status)),
+                baseVersion = existing.serverVersion,
+                now = now
+            )
+            updated = true
+        }
+
+        if (updated) triggerSyncIfOnline()
+    }
+
+    fun setArchived(noteId: String, archivedAt: Long?) {
+        val uid = currentUserId ?: return
+        val now = System.currentTimeMillis()
+        var updatedNote: NoteEntity? = null
+
+        db.runInTransaction {
+            val existing = noteDao.getNoteById(noteId)?.takeIf { it.userId == uid } ?: return@runInTransaction
+            val nextSyncState = if (existing.syncState == SyncState.PENDING_CREATE) {
+                SyncState.PENDING_CREATE
+            } else {
+                SyncState.PENDING_UPDATE
+            }
+            val next = existing.copy(
+                archivedAt = archivedAt,
+                syncState = nextSyncState,
+                updatedAtLocal = now
+            )
+            noteDao.updateNote(next)
+            SyncQueueCoalescer.enqueue(
+                dao = syncQueueDao,
+                userId = uid,
+                domain = SyncDomain.NOTE,
+                entityId = noteId,
+                operation = SyncOperation.ARCHIVE,
+                payloadJson = json.encodeToString(ArchivePayload(archivedAt != null)),
+                baseVersion = existing.serverVersion,
+                now = now
+            )
+            updatedNote = next
+        }
+
+        updatedNote?.let {
+            scheduler.apply(it)
+            triggerSyncIfOnline()
         }
     }
 
     fun setReminder(noteId: String, reminder: NoteReminder?) {
-        val note = get(noteId) ?: return
-        val key = reminderKey(note.userId, noteId)
-        syncPrefs.edit { putString(key, kotlinx.serialization.json.Json.encodeToString(reminder)) }
-        val updated = note.copy(reminder = reminder)
-        noteDao.updateNote(updated)
-        scheduler.apply(updated)
-        requests.submit { uid -> sendReminder(uid, noteId) }
+        val uid = currentUserId ?: return
+        val now = System.currentTimeMillis()
+        var updatedNote: NoteEntity? = null
+
+        db.runInTransaction {
+            val existing = noteDao.getNoteById(noteId)?.takeIf { it.userId == uid } ?: return@runInTransaction
+            val nextSyncState = if (existing.syncState == SyncState.PENDING_CREATE) {
+                SyncState.PENDING_CREATE
+            } else {
+                SyncState.PENDING_UPDATE
+            }
+            val next = existing.copy(
+                reminder = reminder,
+                syncState = nextSyncState,
+                updatedAtLocal = now
+            )
+            noteDao.updateNote(next)
+            SyncQueueCoalescer.enqueue(
+                dao = syncQueueDao,
+                userId = uid,
+                domain = SyncDomain.NOTE,
+                entityId = noteId,
+                operation = SyncOperation.REMINDER,
+                payloadJson = json.encodeToString(ReminderPayload(reminder)),
+                baseVersion = existing.serverVersion,
+                now = now
+            )
+            updatedNote = next
+        }
+
+        updatedNote?.let {
+            scheduler.apply(it)
+            triggerSyncIfOnline()
+        }
     }
+
     fun delete(noteId: String) {
-        val note = get(noteId) ?: return
-        syncPrefs.edit {
-            remove(reminderKey(note.userId, noteId)).putStringSet(
-                note.userId,
-                pending(note.userId) + noteId
+        val uid = currentUserId ?: return
+        val now = System.currentTimeMillis()
+        var outcome: CoalesceOutcome? = null
+
+        db.runInTransaction {
+            val existing = noteDao.getNoteById(noteId)?.takeIf { it.userId == uid } ?: return@runInTransaction
+            val result = SyncQueueCoalescer.enqueue(
+                dao = syncQueueDao,
+                userId = uid,
+                domain = SyncDomain.NOTE,
+                entityId = noteId,
+                operation = SyncOperation.DELETE,
+                baseVersion = existing.serverVersion,
+                now = now
+            )
+            outcome = result
+            if (result == CoalesceOutcome.CancelledLocalOnly) {
+                noteDao.deleteNoteById(noteId)
+            } else {
+                noteDao.updateNote(
+                    existing.copy(
+                        deletedAt = now,
+                        archivedAt = null,
+                        isPinned = false,
+                        syncState = SyncState.PENDING_DELETE,
+                        updatedAtLocal = now
+                    )
+                )
+            }
+        }
+
+        if (outcome != null) {
+            scheduler.cancel(noteId)
+            if (outcome != CoalesceOutcome.CancelledLocalOnly) {
+                triggerSyncIfOnline()
+            }
+        }
+    }
+
+    fun restore(noteId: String) {
+        val uid = currentUserId ?: return
+        val now = System.currentTimeMillis()
+        var restoredNote: NoteEntity? = null
+        var shouldTriggerSync = false
+
+        db.runInTransaction {
+            val existing = noteDao.getNoteById(noteId)?.takeIf { it.userId == uid } ?: return@runInTransaction
+            val outcome = SyncQueueCoalescer.enqueue(
+                dao = syncQueueDao,
+                userId = uid,
+                domain = SyncDomain.NOTE,
+                entityId = noteId,
+                operation = SyncOperation.RESTORE,
+                baseVersion = existing.serverVersion,
+                now = now
+            )
+            val remainingTasks = syncQueueDao.getPendingForEntity(uid, SyncDomain.NOTE, noteId)
+            val nextSyncState = when {
+                outcome == CoalesceOutcome.CancelledPendingDelete && remainingTasks.isEmpty() -> SyncState.SYNCED
+                else -> SyncState.PENDING_UPDATE
+            }
+            val next = existing.copy(
+                deletedAt = null,
+                syncState = nextSyncState,
+                updatedAtLocal = now
+            )
+            noteDao.updateNote(next)
+            restoredNote = next
+            shouldTriggerSync = outcome != CoalesceOutcome.CancelledPendingDelete || remainingTasks.isNotEmpty()
+        }
+
+        restoredNote?.let {
+            scheduler.apply(it)
+            if (shouldTriggerSync) triggerSyncIfOnline()
+        }
+    }
+
+    fun deleteForever(noteId: String) {
+        val uid = currentUserId ?: return
+        val now = System.currentTimeMillis()
+        var outcome: CoalesceOutcome? = null
+
+        db.runInTransaction {
+            val existing = noteDao.getNoteById(noteId)?.takeIf { it.userId == uid }
+            outcome = SyncQueueCoalescer.enqueue(
+                dao = syncQueueDao,
+                userId = uid,
+                domain = SyncDomain.NOTE,
+                entityId = noteId,
+                operation = SyncOperation.DELETE_FOREVER,
+                baseVersion = existing?.serverVersion,
+                now = now
+            )
+            noteDao.deleteNoteById(noteId)
+        }
+
+        scheduler.cancel(noteId)
+        if (outcome != CoalesceOutcome.CancelledLocalOnly) {
+            triggerSyncIfOnline()
+        }
+    }
+
+    fun emptyTrash() {
+        val uid = currentUserId ?: return
+        val now = System.currentTimeMillis()
+        var trashedIds: List<String> = emptyList()
+
+        db.runInTransaction {
+            val trashed = noteDao.getTrashNotes(uid)
+            trashedIds = trashed.map { it.id }
+            trashed.forEach { note ->
+                if (note.syncState == SyncState.PENDING_CREATE) {
+                    syncQueueDao.deleteForEntity(uid, SyncDomain.NOTE, note.id)
+                }
+            }
+            noteDao.emptyTrash(uid)
+            SyncQueueCoalescer.enqueue(
+                dao = syncQueueDao,
+                userId = uid,
+                domain = SyncDomain.NOTE,
+                entityId = EMPTY_TRASH_ENTITY_ID,
+                operation = SyncOperation.EMPTY_TRASH,
+                now = now
             )
         }
-        noteDao.updateNote(note.copy(deletedAt = System.currentTimeMillis(), archivedAt = null, isPinned = false))
-        scheduler.cancel(noteId)
-        requests.submit { uid ->
-            if (noteId in pending(uid)) sendPendingDelete(uid, noteId)
-        }
+
+        trashedIds.forEach(scheduler::cancel)
+        triggerSyncIfOnline()
     }
-    fun restore(noteId: String) = requests.submit { uid ->
-        if (noteId in pending(uid)) sendPendingDelete(uid, noteId)
-        store(uid, api.note.restoreNote(noteId).payload())
+
+    private fun triggerSyncIfOnline() {
+        syncEngine.onTaskEnqueued(setOf(SyncDomain.NOTE))
     }
-    fun deleteForever(noteId: String) = requests.submit {
-        api.note.deleteNotePermanently(noteId).checkSuccess()
-        noteDao.deleteNoteById(noteId)
-        scheduler.cancel(noteId)
-    }
-    fun emptyTrash() = requests.submit { uid ->
-        for (id in pending(uid)) sendPendingDelete(uid, id)
-        api.note.emptyTrash().checkSuccess()
-        refresh(uid)
+
+    companion object {
+        const val EMPTY_TRASH_ENTITY_ID = "__trash__"
     }
 }

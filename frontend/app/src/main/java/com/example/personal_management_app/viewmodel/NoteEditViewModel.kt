@@ -12,7 +12,7 @@ import com.example.personal_management_app.data.entities.NoteReminder
 import com.example.personal_management_app.dtos.NoteTextStyle
 import com.example.personal_management_app.data.mapper.NoteMapper
 import com.example.personal_management_app.data.repositories.NoteRepository
-import com.example.personal_management_app.ui.screen.reminder.ReminderScheduler
+import com.example.personal_management_app.data.sync.SyncEngine
 import com.example.personal_management_app.ui.components.note.NoteBlock
 import com.example.personal_management_app.ui.components.note.NoteCaret
 import com.example.personal_management_app.ui.components.note.NoteHeading
@@ -38,8 +38,10 @@ import java.util.UUID
 class NoteEditViewModel @Inject constructor(
     private val mapper: NoteMapper,
     private val noteRepository: NoteRepository,
+    private val syncEngine: SyncEngine,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
+    val isOnline get() = syncEngine.isOnline
     private val noteId: String? = savedStateHandle.get<String>("noteId")
 
     var newNote: NoteEditDto = NoteEditDto(

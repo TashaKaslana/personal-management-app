@@ -17,6 +17,7 @@ data class ChangePasswordRequest(
 
 @Serializable
 data class CreateNoteRequest(
+    val id: String? = null,
     val title: String? = null,
     val content: String? = null,
     val titleStyle: NoteTextStyleDto? = null,
@@ -120,6 +121,7 @@ data class RoleDto(
 @Serializable
 data class SetArchiveStatusRequest(
     val archived: Boolean? = null,
+    val version: Long? = null,
 )
 
 @Serializable
@@ -130,12 +132,14 @@ data class SetNoteTagsRequest(
 @Serializable
 data class SetPinStatusRequest(
     val pinned: Boolean? = null,
+    val version: Long? = null,
 )
 
 @Serializable
 data class SetReminderRequest(
     val at: String? = null,
     val repeat: String? = null,
+    val version: Long? = null,
 )
 
 @Serializable

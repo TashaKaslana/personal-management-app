@@ -22,7 +22,7 @@ interface TagApi {
     @GET("tags")
     suspend fun getAllTags(): Response<ApiResponse<List<TagDto>>>
 
-    @GET("tags/users/{userId}")
+    @GET("tags/user/{userId}")
     suspend fun getTagsByUserId(
         @Path("userId") id: String
     ): Response<ApiResponse<List<TagDto>>>

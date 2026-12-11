@@ -9,6 +9,7 @@ import com.example.personal_management_app.data.local.dao.FeedbackDao
 import com.example.personal_management_app.data.local.dao.NoteDao
 import com.example.personal_management_app.data.local.dao.TagDao
 import com.example.personal_management_app.data.local.dao.UserDao
+import com.example.personal_management_app.data.local.sync.SyncQueueDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -39,15 +40,15 @@ object DatabaseModule {
                     val now = System.currentTimeMillis()
                     // Seed initial default test user
                     db.execSQL("""
-                        INSERT OR IGNORE INTO users (id, email, password, name, username, avatar, role, createdAt, updatedAt, deletedAt)
-                        VALUES ('user_01', 'abc@gmail.com', 'password123', 'Nguyễn Minh Đức', 'BiOwO', NULL, 'Student / Developer', $now, $now, NULL)
+                        INSERT OR IGNORE INTO users (id, email, password, name, username, avatar, role, createdAt, updatedAt, deletedAt, syncState)
+                        VALUES ('user_01', 'abc@gmail.com', 'password123', 'Nguyễn Minh Đức', 'BiOwO', NULL, 'Student / Developer', $now, $now, NULL, 'SYNCED')
                     """)
                     // Seed initial default tags for user_01
                     db.execSQL("""
-                        INSERT OR IGNORE INTO tags (id, userId, name, color) VALUES ('tag-work', 'user_01', 'Công việc', '0xFF64B5F6')
+                        INSERT OR IGNORE INTO tags (id, userId, name, color, syncState) VALUES ('tag-work', 'user_01', 'Công việc', '0xFF64B5F6', 'SYNCED')
                     """)
                     db.execSQL("""
-                        INSERT OR IGNORE INTO tags (id, userId, name, color) VALUES ('tag-travel', 'user_01', 'Du lịch', '0xFF4DB6AC')
+                        INSERT OR IGNORE INTO tags (id, userId, name, color, syncState) VALUES ('tag-travel', 'user_01', 'Du lịch', '0xFF4DB6AC', 'SYNCED')
                     """)
                 }
             })
@@ -70,4 +71,7 @@ object DatabaseModule {
 
     @Provides
     fun provideFeedbackDao(database: AppDatabase): FeedbackDao = database.feedbackDao()
+
+    @Provides
+    fun provideSyncQueueDao(database: AppDatabase): SyncQueueDao = database.syncQueueDao()
 }

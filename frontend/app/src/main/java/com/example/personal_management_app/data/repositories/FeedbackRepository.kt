@@ -1,8 +1,13 @@
 package com.example.personal_management_app.data.repositories
 
 import com.example.personal_management_app.core.service.SessionManager
-import com.example.personal_management_app.data.local.dao.FeedbackDao
 import com.example.personal_management_app.data.entities.FeedbackEntity
+import com.example.personal_management_app.data.local.AppDatabase
+import com.example.personal_management_app.data.local.sync.SyncDomain
+import com.example.personal_management_app.data.local.sync.SyncOperation
+import com.example.personal_management_app.data.local.sync.SyncQueueCoalescer
+import com.example.personal_management_app.data.local.sync.SyncState
+import com.example.personal_management_app.data.sync.SyncEngine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
@@ -12,9 +17,13 @@ import javax.inject.Singleton
 
 @Singleton
 class FeedbackRepository @Inject constructor(
-    private val feedbackDao: FeedbackDao,
+    private val db: AppDatabase,
+    private val syncEngine: SyncEngine,
     private val sessionManager: SessionManager
 ) {
+    private val feedbackDao = db.feedbackDao()
+    private val syncQueueDao = db.syncQueueDao()
+
     val currentUserId: String?
         get() = sessionManager.sessionState.value?.userId
 
@@ -33,15 +42,35 @@ class FeedbackRepository @Inject constructor(
         content: String,
         deviceInfo: String?
     ): Boolean {
-        val uid = currentUserId ?: "anonymous"
+        val authenticatedUid = currentUserId
+        val uid = authenticatedUid ?: "anonymous"
+        val now = System.currentTimeMillis()
         val feedback = FeedbackEntity(
             userId = uid,
             feedbackType = type,
             content = content,
             deviceInfo = deviceInfo,
-            createdAt = System.currentTimeMillis()
+            createdAt = now,
+            syncState = SyncState.PENDING_CREATE
         )
-        feedbackDao.insertFeedback(feedback)
+
+        db.runInTransaction {
+            feedbackDao.insertFeedback(feedback)
+            if (authenticatedUid != null) {
+                SyncQueueCoalescer.enqueue(
+                    dao = syncQueueDao,
+                    userId = authenticatedUid,
+                    domain = SyncDomain.FEEDBACK,
+                    entityId = feedback.id,
+                    operation = SyncOperation.CREATE,
+                    now = now
+                )
+            }
+        }
+
+        if (authenticatedUid != null) {
+            syncEngine.onTaskEnqueued(setOf(SyncDomain.FEEDBACK))
+        }
         return true
     }
 }

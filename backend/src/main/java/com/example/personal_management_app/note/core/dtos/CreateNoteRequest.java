@@ -19,6 +19,12 @@ import java.util.UUID;
  */
 @Data
 public class CreateNoteRequest {
+    /**
+     * Optional client-generated UUID for offline-first / idempotent creation.
+     * Ignored on update.
+     */
+    private UUID id;
+
     @NotNull
     private String title;
 
