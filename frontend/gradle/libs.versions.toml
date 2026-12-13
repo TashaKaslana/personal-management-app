@@ -1,5 +1,6 @@
 [versions]
 agp = "9.4.1"
+ablyPubsub = "2.2.0"
 converterKotlinxSerialization = "3.0.0"
 converterKotlinxSerializationVersion = "2.11.0"
 coreKtx = "1.19.0"
@@ -25,6 +26,7 @@ room = "2.6.1"
 work = "2.10.1"
 
 [libraries]
+ably-pubsub-device = { module = "io.ably.pubsub:device", version.ref = "ablyPubsub" }
 androidx-compose-material-icons-extended = { module = "androidx.compose.material:material-icons-extended" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-hilt-navigation-compose = { module = "androidx.hilt:hilt-navigation-compose", version.ref = "hiltNavigationCompose" }

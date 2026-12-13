@@ -96,6 +96,17 @@ data class CollaboratorDto(
 )
 
 @Serializable
+data class AblyTokenRequestDto(
+    val keyName: String,
+    val ttl: Long,
+    val timestamp: Long,
+    val capability: String,
+    val clientId: String,
+    val nonce: String,
+    val mac: String,
+)
+
+@Serializable
 data class NoteTextStyleDto(
     val fontSize: Float? = null,
     val bold: Boolean? = null,

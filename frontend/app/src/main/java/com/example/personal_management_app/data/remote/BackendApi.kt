@@ -29,6 +29,7 @@ class BackendApi @Inject constructor(private val sessionManager: SessionManager)
         .build()
 
     val noteCollaborator: NoteCollaboratorApi = retrofit.create(NoteCollaboratorApi::class.java)
+    val noteRealtime: NoteRealtimeApi = retrofit.create(NoteRealtimeApi::class.java)
     val note: NoteApi = retrofit.create(NoteApi::class.java)
     val noteReminder: NoteReminderApi = retrofit.create(NoteReminderApi::class.java)
     val tag: TagApi = retrofit.create(TagApi::class.java)
