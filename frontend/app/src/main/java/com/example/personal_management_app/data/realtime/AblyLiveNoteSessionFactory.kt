@@ -45,6 +45,10 @@ private class AblyLiveNoteSession(
         const val EVENT_OP_SYNC = "op.sync"
         const val EVENT_NOTE_COMMITTED = "note.committed"
         const val EVENT_ACCESS_CHANGED = "access.changed"
+        const val EVENT_CRDT_DELTA = "crdt.delta"
+        const val EVENT_CRDT_SYNC_REQ = "crdt.sync_req"
+        const val EVENT_CRDT_SYNC_RES = "crdt.sync_res"
+        const val EVENT_CRDT_CHECKPOINT = "crdt.checkpoint"
     }
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -64,6 +68,18 @@ private class AblyLiveNoteSession(
 
     private val _accessChangedEvents = MutableSharedFlow<NoteAccessChangedPayload>(extraBufferCapacity = 16)
     override val accessChangedEvents: SharedFlow<NoteAccessChangedPayload> = _accessChangedEvents.asSharedFlow()
+
+    private val _crdtDeltas = MutableSharedFlow<CrdtDeltaPayload>(extraBufferCapacity = 128)
+    override val crdtDeltas: SharedFlow<CrdtDeltaPayload> = _crdtDeltas.asSharedFlow()
+
+    private val _crdtSyncRequests = MutableSharedFlow<CrdtSyncReqPayload>(extraBufferCapacity = 32)
+    override val crdtSyncRequests: SharedFlow<CrdtSyncReqPayload> = _crdtSyncRequests.asSharedFlow()
+
+    private val _crdtSyncResponses = MutableSharedFlow<CrdtSyncResPayload>(extraBufferCapacity = 32)
+    override val crdtSyncResponses: SharedFlow<CrdtSyncResPayload> = _crdtSyncResponses.asSharedFlow()
+
+    private val _crdtCheckpoints = MutableSharedFlow<CrdtCheckpointPayload>(extraBufferCapacity = 32)
+    override val crdtCheckpoints: SharedFlow<CrdtCheckpointPayload> = _crdtCheckpoints.asSharedFlow()
 
     @Volatile
     private var client: PubSubRealtimeClient? = null
@@ -166,6 +182,49 @@ private class AblyLiveNoteSession(
                         .onFailure { Log.w(TAG, "Failed to parse access.changed", it) }
                 }
 
+                ch.subscribe(EVENT_CRDT_DELTA) { message ->
+                    val raw = message.data?.toString() ?: return@subscribe
+                    runCatching { json.decodeFromString<CrdtDeltaPayload>(raw) }
+                        .onSuccess { payload ->
+                            if (payload.clientId != myPresence.userId && payload.deltaBase64.isNotBlank()) {
+                                _crdtDeltas.tryEmit(payload)
+                            }
+                        }
+                        .onFailure { Log.w(TAG, "Failed to parse crdt.delta", it) }
+                }
+
+                ch.subscribe(EVENT_CRDT_SYNC_REQ) { message ->
+                    val raw = message.data?.toString() ?: return@subscribe
+                    runCatching { json.decodeFromString<CrdtSyncReqPayload>(raw) }
+                        .onSuccess { payload ->
+                            if (payload.clientId != myPresence.userId) {
+                                _crdtSyncRequests.tryEmit(payload)
+                            }
+                        }
+                        .onFailure { Log.w(TAG, "Failed to parse crdt.sync_req", it) }
+                }
+
+                ch.subscribe(EVENT_CRDT_SYNC_RES) { message ->
+                    val raw = message.data?.toString() ?: return@subscribe
+                    runCatching { json.decodeFromString<CrdtSyncResPayload>(raw) }
+                        .onSuccess { payload ->
+                            if (payload.clientId != myPresence.userId &&
+                                payload.targetClientId == myPresence.userId &&
+                                payload.deltaBase64.isNotBlank()
+                            ) {
+                                _crdtSyncResponses.tryEmit(payload)
+                            }
+                        }
+                        .onFailure { Log.w(TAG, "Failed to parse crdt.sync_res", it) }
+                }
+
+                ch.subscribe(EVENT_CRDT_CHECKPOINT) { message ->
+                    val raw = message.data?.toString() ?: return@subscribe
+                    runCatching { json.decodeFromString<CrdtCheckpointPayload>(raw) }
+                        .onSuccess { _crdtCheckpoints.tryEmit(it) }
+                        .onFailure { Log.w(TAG, "Failed to parse crdt.checkpoint", it) }
+                }
+
                 ch.presence.subscribe { _ ->
                     refreshPresenceList(ch, myPresence.userId)
                 }
@@ -206,6 +265,45 @@ private class AblyLiveNoteSession(
                 ch.publish(EVENT_OP_SYNC, json.encodeToString(op))
             }.onFailure { Log.d(TAG, "Op publish failed: ${it.message}") }
         }
+    }
+
+    override fun publishCrdtDelta(payload: CrdtDeltaPayload): Boolean {
+        if (!canPublish) return false
+        if (payload.deltaBase64.length > MAX_ABLY_CRDT_DELTA_BASE64_CHARS) return false
+        val ch = channel ?: return false
+        if (_connectionState.value != LiveConnectionState.CONNECTED) return false
+
+        scope.launch {
+            runCatching {
+                ch.publish(EVENT_CRDT_DELTA, json.encodeToString(payload))
+            }.onFailure { Log.d(TAG, "CRDT delta publish failed: ${it.message}") }
+        }
+        return true
+    }
+
+    override fun publishCrdtSyncReq(payload: CrdtSyncReqPayload) {
+        val ch = channel ?: return
+        if (_connectionState.value != LiveConnectionState.CONNECTED) return
+
+        scope.launch {
+            runCatching {
+                ch.publish(EVENT_CRDT_SYNC_REQ, json.encodeToString(payload))
+            }.onFailure { Log.d(TAG, "CRDT sync_req publish failed: ${it.message}") }
+        }
+    }
+
+    override fun publishCrdtSyncRes(payload: CrdtSyncResPayload): Boolean {
+        if (!canPublish) return false
+        if (payload.deltaBase64.length > MAX_ABLY_CRDT_DELTA_BASE64_CHARS) return false
+        val ch = channel ?: return false
+        if (_connectionState.value != LiveConnectionState.CONNECTED) return false
+
+        scope.launch {
+            runCatching {
+                ch.publish(EVENT_CRDT_SYNC_RES, json.encodeToString(payload))
+            }.onFailure { Log.d(TAG, "CRDT sync_res publish failed: ${it.message}") }
+        }
+        return true
     }
 
     override fun close() {
