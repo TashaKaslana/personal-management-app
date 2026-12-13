@@ -11,6 +11,9 @@ class NoteMapper @Inject constructor() {
         return note?.let {
             NoteEditDto(
                 id = it.id,
+                ownerId = it.ownerId,
+                accessRole = it.accessRole,
+                collaboratorCount = it.collaboratorCount,
                 title = it.title,
                 titleStyle = it.titleStyle,
                 content = it.content,
@@ -29,6 +32,9 @@ class NoteMapper @Inject constructor() {
         return dto?.let {
             NoteEntity(
                 id = it.id,
+                ownerId = it.ownerId,
+                accessRole = it.accessRole,
+                collaboratorCount = it.collaboratorCount,
                 title = it.title,
                 titleStyle = it.titleStyle,
                 content = it.content,

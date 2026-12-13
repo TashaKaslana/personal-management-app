@@ -537,6 +537,9 @@ class NoteSyncHandler @Inject constructor(
     private fun NoteDto.toEntity(uid: String, isConflictCopy: Boolean) = NoteEntity(
         id = requireNotNull(id) { "NoteDto missing id" },
         userId = uid,
+        ownerId = createdBy ?: uid,
+        accessRole = accessRole ?: if (createdBy == null || createdBy == uid) "OWNER" else "VIEWER",
+        collaboratorCount = collaboratorCount ?: 0,
         title = title.orEmpty(),
         titleStyle = titleStyle.toStyle(),
         content = content.orEmpty(),
