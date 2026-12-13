@@ -8,7 +8,9 @@ import com.example.personal_management_app.ui.components.note.NoteHeading
 import com.example.personal_management_app.ui.components.note.NoteInlineStyle
 import com.example.personal_management_app.ui.components.note.NotePanelType
 import com.example.personal_management_app.ui.components.note.NoteStyleTarget
+import org.automerge.ChangeHash
 import java.io.Closeable
+import java.util.Base64
 
 /**
  * Instructs a [com.example.personal_management_app.ui.components.note.NoteStyledField] to restore
@@ -67,6 +69,41 @@ class NoteCrdtEditorEngine(
     fun project(): NoteCrdtProjection = doc.project()
 
     fun save(): ByteArray = doc.save()
+
+    fun getHeads(): Array<ChangeHash> = doc.getHeads()
+
+    fun getHeadsBase64(): List<String> =
+        doc.getHeads().map { Base64.getEncoder().encodeToString(it.bytes) }
+
+    fun encodeChangesSince(heads: Array<ChangeHash>): ByteArray =
+        doc.encodeChangesSince(heads)
+
+    /**
+     * Computes the binary changes a peer with [peerHeadsBase64] is missing from this replica.
+     * Returns `null` when both replicas already share identical heads.
+     */
+    fun encodeDeltaForPeerHeads(peerHeadsBase64: List<String>): ByteArray? {
+        val localHeads = doc.getHeads()
+        val localHeadsB64 = localHeads.map { Base64.getEncoder().encodeToString(it.bytes) }
+        if (localHeadsB64.toSet() == peerHeadsBase64.toSet()) {
+            return null
+        }
+        if (peerHeadsBase64.isNotEmpty()) {
+            val minimal = runCatching {
+                val decoded = peerHeadsBase64.map {
+                    DecodedChangeHash(Base64.getDecoder().decode(it))
+                }.toTypedArray<ChangeHash>()
+                doc.encodeChangesSince(decoded)
+            }.getOrNull()
+            if (minimal != null && minimal.isNotEmpty()) {
+                return minimal
+            }
+        }
+        val snapshot = doc.save()
+        return if (snapshot.isNotEmpty()) snapshot else null
+    }
+
+    private class DecodedChangeHash(bytes: ByteArray) : ChangeHash(bytes)
 
     /**
      * Replaces the underlying CRDT document (e.g., when Room emits a refreshed server state

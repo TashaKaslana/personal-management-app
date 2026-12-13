@@ -21,11 +21,16 @@ import com.example.personal_management_app.data.local.sync.SyncDomain
 import com.example.personal_management_app.data.mapper.NoteMapper
 import com.example.personal_management_app.data.realtime.AblyLiveNoteSessionFactory
 import com.example.personal_management_app.data.realtime.CollaboratorPresence
+import com.example.personal_management_app.data.realtime.CrdtCheckpointPayload
+import com.example.personal_management_app.data.realtime.CrdtDeltaPayload
+import com.example.personal_management_app.data.realtime.CrdtSyncReqPayload
+import com.example.personal_management_app.data.realtime.CrdtSyncResPayload
 import com.example.personal_management_app.data.realtime.LiveConnectionState
 import com.example.personal_management_app.data.realtime.LiveMergeOutcome
 import com.example.personal_management_app.data.realtime.LiveNoteConflictEngine
 import com.example.personal_management_app.data.realtime.LiveNoteOp
 import com.example.personal_management_app.data.realtime.LiveNoteSession
+import com.example.personal_management_app.data.realtime.MAX_ABLY_CRDT_DELTA_BASE64_CHARS
 import com.example.personal_management_app.data.realtime.NoteSnapshot
 import com.example.personal_management_app.data.remote.CollaboratorDto
 import com.example.personal_management_app.data.repositories.NoteCollaboratorRepository
@@ -61,6 +66,8 @@ import com.example.personal_management_app.ui.components.note.toggleInline
 import kotlin.math.max
 import kotlin.math.min
 import dagger.hilt.android.lifecycle.HiltViewModel
+import org.automerge.ChangeHash
+import java.util.Base64
 import java.util.UUID
 
 @HiltViewModel
@@ -107,6 +114,7 @@ class NoteEditViewModel @Inject constructor(
 
     private var initialCrdtState: ByteArray? = noteId?.let { noteRepository.get(it)?.crdtState }
     private var crdtEngine: NoteCrdtEditorEngine? = null
+    private var lastPublishedCrdtHeads: Array<ChangeHash>? = null
 
     var caretOverride by mutableStateOf<NoteCaretOverride?>(null)
         private set
@@ -913,6 +921,7 @@ class NoteEditViewModel @Inject constructor(
             backgroundColor = current.backgroundColor
         )
         crdtEngine = created
+        lastPublishedCrdtHeads = created.getHeads()
         return created
     }
 
@@ -937,8 +946,11 @@ class NoteEditViewModel @Inject constructor(
         val existing = crdtEngine
         if (existing != null) {
             existing.resetDocument(nextDoc)
+            lastPublishedCrdtHeads = existing.getHeads()
         } else {
-            crdtEngine = NoteCrdtEditorEngine(nextDoc)
+            val created = NoteCrdtEditorEngine(nextDoc)
+            crdtEngine = created
+            lastPublishedCrdtHeads = created.getHeads()
         }
     }
 
@@ -1044,7 +1056,13 @@ class NoteEditViewModel @Inject constructor(
         liveSessionCollectorsJob?.cancel()
         liveSessionCollectorsJob = viewModelScope.launch {
             launch {
-                created.connectionState.collect { _liveConnectionState.value = it }
+                created.connectionState.collect { state ->
+                    val prev = _liveConnectionState.value
+                    _liveConnectionState.value = state
+                    if (useCrdtCollab && state == LiveConnectionState.CONNECTED && prev != LiveConnectionState.CONNECTED) {
+                        sendCrdtSyncRequest()
+                    }
+                }
             }
             launch {
                 created.activeCollaborators.collect { members ->
@@ -1052,21 +1070,59 @@ class NoteEditViewModel @Inject constructor(
                     val someoneJoined = (newIds - previousCollaboratorIds).isNotEmpty()
                     previousCollaboratorIds = newIds
                     _activeCollaborators.value = members
-                    // In-flight catch-up: share un-checkpointed live edits when a collaborator joins
-                    if (someoneJoined && hasLocalDirtyEdits) {
+                    // In-flight catch-up for legacy op.sync; CRDT peers use crdt.sync_req/res
+                    if (!useCrdtCollab && someoneJoined && hasLocalDirtyEdits) {
                         publishCurrentStateNow()
                     }
                 }
             }
             launch {
-                created.remoteOps.collect { op -> applyRemoteOp(op) }
+                created.remoteOps.collect { op ->
+                    if (!useCrdtCollab) {
+                        applyRemoteOp(op)
+                    }
+                }
+            }
+            launch {
+                created.crdtDeltas.collect { payload ->
+                    if (useCrdtCollab) {
+                        decodeBase64Safe(payload.deltaBase64)?.let { delta ->
+                            applyRemoteCrdtDelta(delta)
+                            crdtEngine?.let { lastPublishedCrdtHeads = it.getHeads() }
+                        }
+                    }
+                }
+            }
+            launch {
+                created.crdtSyncRequests.collect { req ->
+                    if (useCrdtCollab) {
+                        handleCrdtSyncRequest(req)
+                    }
+                }
+            }
+            launch {
+                created.crdtSyncResponses.collect { res ->
+                    if (useCrdtCollab) {
+                        decodeBase64Safe(res.deltaBase64)?.let { delta ->
+                            applyRemoteCrdtDelta(delta)
+                            crdtEngine?.let { lastPublishedCrdtHeads = it.getHeads() }
+                        }
+                    }
+                }
+            }
+            launch {
+                created.crdtCheckpoints.collect { event ->
+                    if (useCrdtCollab) {
+                        handleCrdtCheckpoint(event)
+                    }
+                }
             }
             launch {
                 created.committedEvents.collect { event ->
                     val localVer = currentServerVersion ?: -1L
                     if (event.version > localVer) {
                         if (hasLocalDirtyEdits) {
-                            // Push through SyncEngine so 3-way block merge or Conflict Copy handles it safely
+                            // Push through SyncEngine so CRDT sync (or legacy 3-way merge) handles it safely
                             saveDraft()
                         }
                         syncEngine.syncNow(setOf(SyncDomain.NOTE))
@@ -1118,22 +1174,29 @@ class NoteEditViewModel @Inject constructor(
 
         if (noteId != null && baseVer != null && session != null && !current.isViewer) {
             opPublishJob?.cancel()
-            opPublishJob = viewModelScope.launch {
-                delay(200L)
-                val latest = note ?: return@launch
-                localLiveSeq += 1L
-                liveSession?.publishOp(
-                    LiveNoteOp(
-                        opType = "op.sync",
-                        baseVersion = currentServerVersion ?: baseVer,
-                        liveSeq = localLiveSeq,
-                        clientId = session.userId,
-                        blockId = caret.blockId.ifBlank { null },
-                        title = latest.title,
-                        contentJson = latest.content,
-                        backgroundColor = latest.backgroundColor
+            if (useCrdtCollab) {
+                opPublishJob = viewModelScope.launch {
+                    delay(120L)
+                    publishPendingCrdtDelta(session.userId)
+                }
+            } else {
+                opPublishJob = viewModelScope.launch {
+                    delay(200L)
+                    val latest = note ?: return@launch
+                    localLiveSeq += 1L
+                    liveSession?.publishOp(
+                        LiveNoteOp(
+                            opType = "op.sync",
+                            baseVersion = currentServerVersion ?: baseVer,
+                            liveSeq = localLiveSeq,
+                            clientId = session.userId,
+                            blockId = caret.blockId.ifBlank { null },
+                            title = latest.title,
+                            contentJson = latest.content,
+                            backgroundColor = latest.backgroundColor
+                        )
                     )
-                )
+                }
             }
         }
 
@@ -1146,6 +1209,79 @@ class NoteEditViewModel @Inject constructor(
             }
         }
     }
+
+    private suspend fun publishPendingCrdtDelta(clientId: String) {
+        val engine = ensureCrdtEngine() ?: return
+        val delta = lastPublishedCrdtHeads?.let { engine.encodeChangesSince(it) } ?: engine.save()
+        lastPublishedCrdtHeads = engine.getHeads()
+        if (delta.isEmpty()) return
+
+        val deltaBase64 = Base64.getEncoder().encodeToString(delta)
+        if (deltaBase64.length > MAX_ABLY_CRDT_DELTA_BASE64_CHARS) {
+            // Large payload (>48 KB): bypass Ably frame limit and checkpoint directly via HTTP
+            saveDraft()
+            syncEngine.syncNow(setOf(SyncDomain.NOTE))
+            return
+        }
+        liveSession?.publishCrdtDelta(
+            CrdtDeltaPayload(
+                clientId = clientId,
+                deltaBase64 = deltaBase64
+            )
+        )
+    }
+
+    private fun sendCrdtSyncRequest() {
+        val session = sessionManager.sessionState.value ?: return
+        val engine = ensureCrdtEngine() ?: return
+        liveSession?.publishCrdtSyncReq(
+            CrdtSyncReqPayload(
+                clientId = session.userId,
+                headsBase64 = engine.getHeadsBase64()
+            )
+        )
+    }
+
+    private fun handleCrdtSyncRequest(req: CrdtSyncReqPayload) {
+        val current = note ?: return
+        if (current.isViewer) return
+        val myUid = sessionManager.sessionState.value?.userId ?: return
+        val engine = ensureCrdtEngine() ?: return
+        val missingDelta = engine.encodeDeltaForPeerHeads(req.headsBase64) ?: return
+        val deltaBase64 = Base64.getEncoder().encodeToString(missingDelta)
+        if (deltaBase64.length <= MAX_ABLY_CRDT_DELTA_BASE64_CHARS) {
+            liveSession?.publishCrdtSyncRes(
+                CrdtSyncResPayload(
+                    clientId = myUid,
+                    targetClientId = req.clientId,
+                    deltaBase64 = deltaBase64
+                )
+            )
+        }
+    }
+
+    private suspend fun handleCrdtCheckpoint(event: CrdtCheckpointPayload) {
+        val localVer = currentServerVersion ?: -1L
+        if (event.version > localVer) {
+            currentServerVersion = event.version
+        }
+        val inlineDelta = event.deltaBase64?.takeIf { it.isNotBlank() }?.let(::decodeBase64Safe)
+        if (inlineDelta != null && inlineDelta.isNotEmpty()) {
+            applyRemoteCrdtDelta(inlineDelta)
+            crdtEngine?.let { lastPublishedCrdtHeads = it.getHeads() }
+            return
+        }
+        // Large checkpoint (>48 KB) or missing inline delta: pull authoritative state via HTTP
+        if (!event.checkpointUrl.isNullOrBlank() || event.version > localVer) {
+            if (hasLocalDirtyEdits) {
+                saveDraft()
+            }
+            syncEngine.syncNow(setOf(SyncDomain.NOTE))
+        }
+    }
+
+    private fun decodeBase64Safe(encoded: String): ByteArray? =
+        runCatching { Base64.getDecoder().decode(encoded.trim()) }.getOrNull()
 
     private fun publishCurrentStateNow() {
         val current = note ?: return

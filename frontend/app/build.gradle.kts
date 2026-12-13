@@ -36,12 +36,12 @@ android {
                 .firstOrNull { it.startsWith("USE_CRDT_COLLAB=") }
                 ?.substringAfter('=')?.trim()?.removeSurrounding("\"")?.removeSurrounding("'")
                 ?.toBooleanStrictOrNull()
-                ?: false
+                ?: true
         }
         val useCrdtCollab = providers.gradleProperty("useCrdtCollab")
-            .map { it.toBooleanStrictOrNull() ?: false }
+            .map { it.toBooleanStrictOrNull() ?: true }
             .orElse(envUseCrdtCollab)
-            .orElse(false)
+            .orElse(true)
             .get()
         buildConfigField("boolean", "USE_CRDT_COLLAB", useCrdtCollab.toString())
         minSdk = 26
