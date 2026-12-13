@@ -235,6 +235,9 @@ public class NoteService {
             noteMapper.updateEditorFields(request, note);
         }
         note.setSearchText(noteSearchTextExtractor.extract(request.getTitle(), request.getContent()));
+        // Invalidate CRDT snapshot on legacy full-replace PUT so next CRDT sync lazily rebuilds it.
+        note.setCrdtState(null);
+        note.setCrdtUpdatedAt(null);
 
         if (request.getTagIds() != null) {
             noteTagService.replaceTags(id, request.getTagIds());
