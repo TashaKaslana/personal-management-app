@@ -5,6 +5,7 @@ import com.example.personal_management_app.ui.components.note.NoteBlock
 import com.example.personal_management_app.ui.components.note.NoteContentDocument
 import com.example.personal_management_app.ui.components.note.NoteHeading
 import com.example.personal_management_app.ui.components.note.NoteInlineStyle
+import com.example.personal_management_app.ui.components.note.NotePanelType
 import org.automerge.AmValue
 import org.automerge.ChangeHash
 import org.automerge.Cursor
@@ -25,6 +26,26 @@ data class TextDiff(
     val start: Int,
     val deleteCount: Int,
     val inserted: String
+)
+
+/**
+ * Captures a relative Automerge [Cursor] anchor for a single caret index.
+ * When the caret sits at the very end of the text (`index == length`), it anchors
+ * to the last character with [afterAnchoredChar] = true so insertions before the caret
+ * shift it accurately while remote appends at the end do not yank the user's cursor.
+ */
+data class CrdtCursorAnchor(
+    val cursor: Cursor?,
+    val afterAnchoredChar: Boolean,
+    val fallbackIndex: Int
+)
+
+/**
+ * Relative start/end selection snapshot captured before applying a remote CRDT delta.
+ */
+data class CrdtSelectionSnapshot(
+    val start: CrdtCursorAnchor,
+    val end: CrdtCursorAnchor
 )
 
 /**
@@ -113,6 +134,27 @@ class NoteCrdtDocument private constructor(
     }
 
     /**
+     * Clears all inline marks (bold, italic, underline) in [start]..[end] on the title CRDT text.
+     */
+    fun clearTitleInlineMarks(start: Int, end: Int): ByteArray? {
+        return mutate { tx ->
+            val titleObj = ensureTextObject(tx, ObjectId.ROOT, NoteCrdtSchema.KEY_TITLE)
+            clearAllMarksOnTextObj(tx, titleObj, start, end)
+        }
+    }
+
+    /**
+     * Clears all inline marks across the entire title CRDT text.
+     */
+    fun clearAllTitleInlineMarks(): ByteArray? {
+        return mutate { tx ->
+            val titleObj = ensureTextObject(tx, ObjectId.ROOT, NoteCrdtSchema.KEY_TITLE)
+            val len = tx.length(titleObj).toInt()
+            clearAllMarksOnTextObj(tx, titleObj, 0, len)
+        }
+    }
+
+    /**
      * Applies a character-level diff to the CRDT text of a block (Text.text, Checkbox.label, or ModelBox.title),
      * searching recursively through nested ModelBoxes.
      */
@@ -142,6 +184,71 @@ class NoteCrdtDocument private constructor(
             val location = findBlockLocation(tx, blockId) ?: return@mutate false
             val textObj = ensureTextObject(tx, location.blockObj, NoteCrdtSchema.KEY_TEXT)
             applyMarkOnTextObj(tx, textObj, start, end, style, enabled)
+        }
+    }
+
+    /**
+     * Clears all inline marks (bold, italic, underline) in [start]..[end] on a block's CRDT text.
+     */
+    fun clearInlineMarks(blockId: String, start: Int, end: Int): ByteArray? {
+        return mutate { tx ->
+            val location = findBlockLocation(tx, blockId) ?: return@mutate false
+            val textObj = ensureTextObject(tx, location.blockObj, NoteCrdtSchema.KEY_TEXT)
+            clearAllMarksOnTextObj(tx, textObj, start, end)
+        }
+    }
+
+    /**
+     * Clears all inline marks across the entire CRDT text of [blockId].
+     */
+    fun clearAllBlockInlineMarks(blockId: String): ByteArray? {
+        return mutate { tx ->
+            val location = findBlockLocation(tx, blockId) ?: return@mutate false
+            val textObj = ensureTextObject(tx, location.blockObj, NoteCrdtSchema.KEY_TEXT)
+            val len = tx.length(textObj).toInt()
+            clearAllMarksOnTextObj(tx, textObj, 0, len)
+        }
+    }
+
+    fun updatePanelType(blockId: String, panelType: NotePanelType): ByteArray? {
+        return mutate { tx ->
+            val location = findBlockLocation(tx, blockId) ?: return@mutate false
+            val current = NoteCrdtProjector.readString(tx, location.blockObj, NoteCrdtSchema.KEY_PANEL_TYPE)
+            if (current == panelType.name) return@mutate false
+            tx.set(location.blockObj, NoteCrdtSchema.KEY_PANEL_TYPE, panelType.name)
+            true
+        }
+    }
+
+    fun updatePanelBackground(blockId: String, backgroundColor: String?): ByteArray? {
+        return mutate { tx ->
+            val location = findBlockLocation(tx, blockId) ?: return@mutate false
+            val normalized = backgroundColor?.takeIf { it.isNotBlank() }
+            if (normalized != null) {
+                tx.set(location.blockObj, NoteCrdtSchema.KEY_BACKGROUND_COLOR, normalized)
+            } else {
+                tx.setNull(location.blockObj, NoteCrdtSchema.KEY_BACKGROUND_COLOR)
+            }
+            true
+        }
+    }
+
+    /**
+     * Replaces the root blocks list with [blocks] (used for bulk structural transforms
+     * such as toggling all blocks between text and checkboxes).
+     */
+    fun replaceAllBlocks(blocks: List<NoteBlock>): ByteArray? {
+        return mutate { tx ->
+            val listObj = ensureListObject(tx, ObjectId.ROOT, NoteCrdtSchema.KEY_BLOCKS)
+            val currentLen = tx.length(listObj).toInt()
+            for (i in currentLen - 1 downTo 0) {
+                tx.delete(listObj, i.toLong())
+            }
+            blocks.forEachIndexed { idx, block ->
+                val blockMapObj = tx.insert(listObj, idx.toLong(), ObjectType.MAP)
+                NoteCrdtProjector.writeBlock(tx, blockMapObj, block)
+            }
+            true
         }
     }
 
@@ -310,6 +417,44 @@ class NoteCrdtDocument private constructor(
     }
 
     /**
+     * Captures a relative selection snapshot on the title CRDT text before applying remote deltas.
+     */
+    fun captureTitleSelection(start: Int, end: Int): CrdtSelectionSnapshot? {
+        val titleVal = doc.get(ObjectId.ROOT, NoteCrdtSchema.KEY_TITLE).orElse(null) as? AmValue.Text
+            ?: return null
+        return captureSelectionOnTextObj(titleVal.id, start, end)
+    }
+
+    /**
+     * Resolves a previously captured [CrdtSelectionSnapshot] on the title CRDT text after remote deltas.
+     */
+    fun resolveTitleSelection(snapshot: CrdtSelectionSnapshot): Pair<Int, Int>? {
+        val titleVal = doc.get(ObjectId.ROOT, NoteCrdtSchema.KEY_TITLE).orElse(null) as? AmValue.Text
+            ?: return null
+        return resolveSelectionOnTextObj(titleVal.id, snapshot)
+    }
+
+    /**
+     * Captures a relative selection snapshot on [blockId]'s CRDT text before applying remote deltas.
+     */
+    fun captureBlockSelection(blockId: String, start: Int, end: Int): CrdtSelectionSnapshot? {
+        val location = findBlockLocation(doc, blockId) ?: return null
+        val textVal = doc.get(location.blockObj, NoteCrdtSchema.KEY_TEXT).orElse(null) as? AmValue.Text
+            ?: return null
+        return captureSelectionOnTextObj(textVal.id, start, end)
+    }
+
+    /**
+     * Resolves a previously captured [CrdtSelectionSnapshot] on [blockId]'s CRDT text after remote deltas.
+     */
+    fun resolveBlockSelection(blockId: String, snapshot: CrdtSelectionSnapshot): Pair<Int, Int>? {
+        val location = findBlockLocation(doc, blockId) ?: return null
+        val textVal = doc.get(location.blockObj, NoteCrdtSchema.KEY_TEXT).orElse(null) as? AmValue.Text
+            ?: return null
+        return resolveSelectionOnTextObj(textVal.id, snapshot)
+    }
+
+    /**
      * Applies encoded incremental Automerge changes received from a peer or server,
      * returning the updated [NoteCrdtProjection].
      */
@@ -375,6 +520,74 @@ class NoteCrdtDocument private constructor(
             tx.unmark(textObj, markName, from, to, ExpandMark.AFTER)
         }
         return true
+    }
+
+    private fun clearAllMarksOnTextObj(
+        tx: Transaction,
+        textObj: ObjectId,
+        start: Int,
+        end: Int
+    ): Boolean {
+        val textLen = tx.length(textObj).toInt()
+        val from = min(start, end).coerceIn(0, textLen).toLong()
+        val to = max(start, end).coerceIn(0, textLen).toLong()
+        if (from >= to) return false
+        for (style in NoteInlineStyle.entries) {
+            val markName = NoteCrdtSchema.markNameFor(style)
+            tx.unmark(textObj, markName, from, to, ExpandMark.AFTER)
+        }
+        return true
+    }
+
+    private fun captureSelectionOnTextObj(
+        textObj: ObjectId,
+        start: Int,
+        end: Int
+    ): CrdtSelectionSnapshot {
+        val len = doc.length(textObj).toInt()
+        return CrdtSelectionSnapshot(
+            start = makeAnchor(textObj, len, start),
+            end = makeAnchor(textObj, len, end)
+        )
+    }
+
+    private fun makeAnchor(textObj: ObjectId, len: Int, index: Int): CrdtCursorAnchor {
+        val clamped = index.coerceIn(0, len)
+        if (len == 0) {
+            return CrdtCursorAnchor(cursor = null, afterAnchoredChar = false, fallbackIndex = 0)
+        }
+        return if (clamped >= len) {
+            CrdtCursorAnchor(
+                cursor = doc.makeCursor(textObj, (len - 1).toLong()),
+                afterAnchoredChar = true,
+                fallbackIndex = len
+            )
+        } else {
+            CrdtCursorAnchor(
+                cursor = doc.makeCursor(textObj, clamped.toLong()),
+                afterAnchoredChar = false,
+                fallbackIndex = clamped
+            )
+        }
+    }
+
+    private fun resolveSelectionOnTextObj(
+        textObj: ObjectId,
+        snapshot: CrdtSelectionSnapshot
+    ): Pair<Int, Int> {
+        val len = doc.length(textObj).toInt()
+        val resolvedStart = resolveAnchor(textObj, len, snapshot.start)
+        val resolvedEnd = resolveAnchor(textObj, len, snapshot.end)
+        return resolvedStart to resolvedEnd
+    }
+
+    private fun resolveAnchor(textObj: ObjectId, len: Int, anchor: CrdtCursorAnchor): Int {
+        if (len == 0) return 0
+        val cursor = anchor.cursor ?: return anchor.fallbackIndex.coerceIn(0, len)
+        val base = runCatching { doc.lookupCursorIndex(textObj, cursor).toInt() }
+            .getOrElse { anchor.fallbackIndex }
+        val adjusted = if (anchor.afterAnchoredChar) base + 1 else base
+        return adjusted.coerceIn(0, len)
     }
 
     private fun updateExistingBlock(tx: Transaction, blockObj: ObjectId, block: NoteBlock) {
