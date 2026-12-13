@@ -65,16 +65,18 @@ fun NoteCardMenuAction(
         expanded = isExpanded,
         onDismissRequest = { setIsExpanded(false) }
     ) {
-        NoteDropdownItem(
-            label = "Delete",
-            icon = Icons.Filled.Delete,
-            destructive = true,
-            onClick = {
-                viewModel?.delete()
-                setIsExpanded(false)
-            }
-        )
-        NoteMenuSeparator()
+        if (viewModel?.note?.isOwner != false) {
+            NoteDropdownItem(
+                label = "Delete",
+                icon = Icons.Filled.Delete,
+                destructive = true,
+                onClick = {
+                    viewModel?.delete()
+                    setIsExpanded(false)
+                }
+            )
+            NoteMenuSeparator()
+        }
         NoteDropdownItem(
             label = "Add Tag",
             icon = Icons.AutoMirrored.Filled.Label,

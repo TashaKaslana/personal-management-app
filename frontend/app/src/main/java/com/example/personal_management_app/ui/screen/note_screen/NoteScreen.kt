@@ -255,6 +255,7 @@ fun NoteScreen(
                                     syncState = note.syncState,
                                     isConflictCopy = note.isConflictCopy,
                                     contentColor = contentColor,
+                                    isShared = note.collaboratorCount > 0 || !note.accessRole.equals("OWNER", ignoreCase = true),
                                     modifier = Modifier.padding(top = 6.dp)
                                 )
                             }

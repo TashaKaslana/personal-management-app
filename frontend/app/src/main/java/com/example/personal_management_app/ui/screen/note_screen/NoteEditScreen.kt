@@ -49,6 +49,7 @@ import com.example.personal_management_app.ui.components.tag.TagChip
 import com.example.personal_management_app.ui.components.note.NoteCardActionsBottom
 import com.example.personal_management_app.ui.components.note.NoteCardActionsTop
 import com.example.personal_management_app.ui.components.note.NoteCardTextEditor
+import com.example.personal_management_app.ui.components.note.NoteCollaboratorSheet
 import com.example.personal_management_app.ui.components.note.NoteRenderer
 import com.example.personal_management_app.ui.components.note.NoteThemedSurface
 import com.example.personal_management_app.ui.components.note.noteContentColor
@@ -73,11 +74,12 @@ fun NoteEditScreen(
     val context = LocalContext.current
     val note = viewModel.note
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
-    val readOnly = note?.archivedAt != null || note?.deletedAt != null
+    val readOnly = note?.archivedAt != null || note?.deletedAt != null || note?.isViewer == true
     val tags by tagViewModel.tags.collectAsStateWithLifecycle()
     val tagColors = remember(tags) { tags.associate { it.name to it.color } }
     var showReminderDialog by remember { mutableStateOf(false) }
     var showDeleteForeverDialog by remember { mutableStateOf(false) }
+    var showCollaboratorSheet by remember { mutableStateOf(false) }
 
     if (note == null) {
         ShowToastMessage(message = "Ghi chú không có sẵn, vui lòng thử lại")
@@ -143,7 +145,15 @@ fun NoteEditScreen(
                         viewModel.setArchived()
                         navController.navigate("note_screen")
                     },
-                    showActions = !readOnly
+                    showActions = !readOnly,
+                    isOwner = note.isOwner,
+                    isShared = note.isShared,
+                    onShareClick = if (note.deletedAt == null) {
+                        {
+                            viewModel.loadCollaborators()
+                            showCollaboratorSheet = true
+                        }
+                    } else null
                 )
 
                 if (readOnly) {
@@ -164,11 +174,17 @@ fun NoteEditScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = if (daysLeft <= 3) MaterialTheme.colorScheme.error else contentColor.copy(alpha = 0.8f)
                         )
-                    } else {
+                    } else if (note.archivedAt != null) {
                         Text(
                             text = "Đã lưu trữ",
                             style = MaterialTheme.typography.labelMedium,
                             color = contentColor
+                        )
+                    } else if (note.isViewer) {
+                        Text(
+                            text = "Chỉ xem — bạn không có quyền chỉnh sửa ghi chú này",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = contentColor.copy(alpha = 0.8f)
                         )
                     }
                 }
@@ -182,7 +198,7 @@ fun NoteEditScreen(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.clickable(enabled = !readOnly) {
+                        modifier = Modifier.clickable(enabled = !readOnly && note.isOwner) {
                             showReminderDialog = true
                         }
                     ) {
@@ -314,6 +330,26 @@ fun NoteEditScreen(
                 }
             }
         }
+    }
+
+    if (showCollaboratorSheet) {
+        NoteCollaboratorSheet(
+            collaborators = viewModel.collaborators,
+            isOwner = note.isOwner,
+            isLoading = viewModel.collaboratorsLoading,
+            errorMessage = viewModel.collaboratorError,
+            isOnline = isOnline,
+            onDismiss = { showCollaboratorSheet = false },
+            onInvite = { emailOrUsername, role ->
+                viewModel.inviteCollaborator(emailOrUsername, role)
+            },
+            onChangeRole = { userId, role ->
+                viewModel.updateCollaboratorRole(userId, role)
+            },
+            onRemove = { userId ->
+                viewModel.removeCollaborator(userId)
+            }
+        )
     }
 
     if (showDeleteForeverDialog) {

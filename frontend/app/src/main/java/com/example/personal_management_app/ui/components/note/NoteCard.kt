@@ -17,8 +17,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.NotificationAdd
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -101,7 +103,10 @@ fun NoteCardActionsTop(
     onSetNotificationClick: () -> Unit,
     reminderSet: Boolean = false,
     onSetArchived: () -> Unit,
-    showActions: Boolean = true
+    showActions: Boolean = true,
+    isOwner: Boolean = true,
+    isShared: Boolean = false,
+    onShareClick: (() -> Unit)? = null
 ) {
     Row(
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -114,10 +119,19 @@ fun NoteCardActionsTop(
             description = "Back"
         )
 
-        if (showActions) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onShareClick != null && (isOwner || isShared)) {
+                NoteCardActionIconButton(
+                    onClick = onShareClick,
+                    icon = Icons.Filled.Group,
+                    description = "Collaborators",
+                    selected = isShared
+                )
+            }
+
+            if (showActions && isOwner) {
                 NoteCardActionIconButton(
                     onClick = onPinClick,
                     icon = Icons.Filled.Bookmark,
@@ -173,16 +187,25 @@ fun NoteSyncIndicators(
     syncState: SyncState,
     isConflictCopy: Boolean,
     contentColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isShared: Boolean = false
 ) {
     val isPending = syncState != SyncState.SYNCED
-    if (!isPending && !isConflictCopy) return
+    if (!isPending && !isConflictCopy && !isShared) return
 
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (isShared) {
+            Icon(
+                imageVector = Icons.Outlined.Group,
+                contentDescription = "Ghi chú chia sẻ",
+                tint = contentColor.copy(alpha = 0.7f),
+                modifier = Modifier.size(14.dp)
+            )
+        }
         if (isConflictCopy) {
             Surface(
                 shape = RoundedCornerShape(6.dp),
