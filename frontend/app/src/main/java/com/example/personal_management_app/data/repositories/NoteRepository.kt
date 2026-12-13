@@ -10,6 +10,7 @@ import com.example.personal_management_app.data.local.sync.SyncOperation
 import com.example.personal_management_app.data.local.sync.SyncQueueCoalescer
 import com.example.personal_management_app.data.local.sync.SyncState
 import com.example.personal_management_app.data.sync.ArchivePayload
+import com.example.personal_management_app.data.sync.BaseNoteSnapshotPayload
 import com.example.personal_management_app.data.sync.PinPayload
 import com.example.personal_management_app.data.sync.ReminderPayload
 import com.example.personal_management_app.data.sync.SyncEngine
@@ -131,12 +132,24 @@ class NoteRepository @Inject constructor(
                     isConflictCopy = existing.isConflictCopy
                 )
                 noteDao.insertNote(saved)
+                val baseSnapshotJson = if (existing.syncState == SyncState.SYNCED) {
+                    json.encodeToString(
+                        BaseNoteSnapshotPayload(
+                            title = existing.title,
+                            content = existing.content,
+                            backgroundColor = existing.backgroundColor
+                        )
+                    )
+                } else {
+                    null
+                }
                 SyncQueueCoalescer.enqueue(
                     dao = syncQueueDao,
                     userId = uid,
                     domain = SyncDomain.NOTE,
                     entityId = saved.id,
                     operation = SyncOperation.UPDATE,
+                    payloadJson = baseSnapshotJson,
                     baseVersion = existing.serverVersion,
                     now = now
                 )
@@ -174,12 +187,24 @@ class NoteRepository @Inject constructor(
                 isConflictCopy = existing?.isConflictCopy ?: note.isConflictCopy
             )
             noteDao.insertNote(saved)
+            val baseSnapshotJson = if (operation == SyncOperation.UPDATE && existing?.syncState == SyncState.SYNCED) {
+                json.encodeToString(
+                    BaseNoteSnapshotPayload(
+                        title = existing.title,
+                        content = existing.content,
+                        backgroundColor = existing.backgroundColor
+                    )
+                )
+            } else {
+                null
+            }
             SyncQueueCoalescer.enqueue(
                 dao = syncQueueDao,
                 userId = uid,
                 domain = SyncDomain.NOTE,
                 entityId = saved.id,
                 operation = operation,
+                payloadJson = baseSnapshotJson,
                 baseVersion = existing?.serverVersion,
                 now = now
             )

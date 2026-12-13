@@ -15,11 +15,15 @@ import com.example.personal_management_app.data.mapper.NoteMapper
 import com.example.personal_management_app.data.realtime.AblyLiveNoteSessionFactory
 import com.example.personal_management_app.data.realtime.CollaboratorPresence
 import com.example.personal_management_app.data.realtime.LiveConnectionState
+import com.example.personal_management_app.data.realtime.LiveMergeOutcome
+import com.example.personal_management_app.data.realtime.LiveNoteConflictEngine
 import com.example.personal_management_app.data.realtime.LiveNoteOp
 import com.example.personal_management_app.data.realtime.LiveNoteSession
+import com.example.personal_management_app.data.realtime.NoteSnapshot
 import com.example.personal_management_app.data.remote.CollaboratorDto
 import com.example.personal_management_app.data.repositories.NoteCollaboratorRepository
 import com.example.personal_management_app.data.repositories.NoteRepository
+import com.example.personal_management_app.data.sync.NoteConflictResolver
 import com.example.personal_management_app.data.sync.SyncEngine
 import com.example.personal_management_app.dtos.NoteEditDto
 import com.example.personal_management_app.dtos.NoteTextStyle
@@ -78,9 +82,17 @@ class NoteEditViewModel @Inject constructor(
     private var opPublishJob: Job? = null
     private var autoSaveJob: Job? = null
     private var currentServerVersion: Long? = noteId?.let { noteRepository.get(it)?.serverVersion }
+    private var lastSyncedSnapshot: NoteSnapshot? = noteId?.let { id ->
+        noteRepository.get(id)?.let { e ->
+            e.serverVersion?.let { v ->
+                NoteSnapshot(e.title, e.content, e.backgroundColor, v)
+            }
+        }
+    }
     private var localLiveSeq: Long = 0L
     private var hasLocalDirtyEdits: Boolean = false
     private var applyingRemoteUpdate: Boolean = false
+    private var previousCollaboratorIds: Set<String> = emptySet()
 
     fun consumeLiveAccessNotice() {
         liveAccessNotice = null
@@ -666,6 +678,9 @@ class NoteEditViewModel @Inject constructor(
                 currentServerVersion = entity.serverVersion
                 if (!hasLocalDirtyEdits) {
                     val incoming = mapper.toEditDto(entity) ?: return@collect
+                    entity.serverVersion?.let { v ->
+                        lastSyncedSnapshot = NoteSnapshot(entity.title, entity.content, entity.backgroundColor, v)
+                    }
                     applyingRemoteUpdate = true
                     try {
                         note = incoming
@@ -686,6 +701,11 @@ class NoteEditViewModel @Inject constructor(
         viewModelScope.launch {
             isOnline.collectLatest { online ->
                 if (online) {
+                    // Sync-first gate: flush offline edits & reconcile version before attaching Ably
+                    if (hasLocalDirtyEdits) {
+                        saveDraft()
+                        syncEngine.syncNow(setOf(SyncDomain.NOTE))
+                    }
                     val current = note
                     if (current != null && current.deletedAt == null && currentServerVersion != null) {
                         startLiveSession(id)
@@ -724,7 +744,16 @@ class NoteEditViewModel @Inject constructor(
                 created.connectionState.collect { _liveConnectionState.value = it }
             }
             launch {
-                created.activeCollaborators.collect { _activeCollaborators.value = it }
+                created.activeCollaborators.collect { members ->
+                    val newIds = members.map { it.userId }.toSet()
+                    val someoneJoined = (newIds - previousCollaboratorIds).isNotEmpty()
+                    previousCollaboratorIds = newIds
+                    _activeCollaborators.value = members
+                    // In-flight catch-up: share un-checkpointed live edits when a collaborator joins
+                    if (someoneJoined && hasLocalDirtyEdits) {
+                        publishCurrentStateNow()
+                    }
+                }
             }
             launch {
                 created.remoteOps.collect { op -> applyRemoteOp(op) }
@@ -732,7 +761,11 @@ class NoteEditViewModel @Inject constructor(
             launch {
                 created.committedEvents.collect { event ->
                     val localVer = currentServerVersion ?: -1L
-                    if (event.version > localVer && !hasLocalDirtyEdits) {
+                    if (event.version > localVer) {
+                        if (hasLocalDirtyEdits) {
+                            // Push through SyncEngine so 3-way block merge or Conflict Copy handles it safely
+                            saveDraft()
+                        }
                         syncEngine.syncNow(setOf(SyncDomain.NOTE))
                     }
                 }
@@ -742,9 +775,16 @@ class NoteEditViewModel @Inject constructor(
                     val myUid = sessionManager.sessionState.value?.userId ?: return@collect
                     if (event.targetUserId == myUid) {
                         if (event.newRole == null) {
+                            if (hasLocalDirtyEdits) {
+                                mapper.toEntity(note)?.let { dirty ->
+                                    val rescued = NoteConflictResolver.buildRescuedCopy(dirty, myUid)
+                                    noteRepository.insert(rescued)
+                                }
+                                hasLocalDirtyEdits = false
+                            }
                             stopLiveSession()
                             _liveConnectionState.value = LiveConnectionState.REVOKED
-                            liveAccessNotice = "Quyền truy cập ghi chú này đã bị thu hồi"
+                            liveAccessNotice = "Quyền truy cập đã bị thu hồi (bản nháp đã được lưu thành bản sao riêng)"
                         } else {
                             note = note?.copy(accessRole = event.newRole)
                             if (event.newRole.equals("VIEWER", ignoreCase = true)) {
@@ -804,26 +844,59 @@ class NoteEditViewModel @Inject constructor(
         }
     }
 
+    private fun publishCurrentStateNow() {
+        val current = note ?: return
+        val session = sessionManager.sessionState.value ?: return
+        val baseVer = currentServerVersion ?: return
+        if (current.isViewer) return
+        localLiveSeq += 1L
+        liveSession?.publishOp(
+            LiveNoteOp(
+                opType = "op.sync",
+                baseVersion = baseVer,
+                liveSeq = localLiveSeq,
+                clientId = session.userId,
+                blockId = caret.blockId.ifBlank { null },
+                title = current.title,
+                contentJson = current.content,
+                backgroundColor = current.backgroundColor
+            )
+        )
+    }
+
     private fun applyRemoteOp(op: LiveNoteOp) {
         val localVer = currentServerVersion ?: return
-        if (op.baseVersion < localVer) return
-        localLiveSeq = max(localLiveSeq, op.liveSeq)
-
         val current = note ?: return
-        applyingRemoteUpdate = true
-        try {
-            val nextTitle = op.title ?: current.title
-            val nextContent = op.contentJson ?: current.content
-            val nextBg = op.backgroundColor ?: current.backgroundColor
-            note = current.copy(
-                title = nextTitle,
-                content = nextContent,
-                backgroundColor = nextBg
-            )
-            titleSpans = loadTitleSpans(nextContent)
-            blocks = loadNoteContent(nextContent)
-        } finally {
-            applyingRemoteUpdate = false
+        val myUid = sessionManager.sessionState.value?.userId.orEmpty()
+        val base = lastSyncedSnapshot ?: NoteSnapshot(current.title, current.content, current.backgroundColor, localVer)
+        val local = NoteSnapshot(current.title, current.content, current.backgroundColor, localVer)
+
+        when (val outcome = LiveNoteConflictEngine.mergeLiveOp(base, local, op, myUid, localLiveSeq)) {
+            LiveMergeOutcome.IgnoredStale -> return
+            is LiveMergeOutcome.NeedsRebase -> {
+                viewModelScope.launch {
+                    if (hasLocalDirtyEdits) saveDraft()
+                    syncEngine.syncNow(setOf(SyncDomain.NOTE))
+                }
+            }
+            is LiveMergeOutcome.Applied -> {
+                localLiveSeq = max(localLiveSeq, op.liveSeq)
+                applyingRemoteUpdate = true
+                try {
+                    note = current.copy(
+                        title = outcome.merged.title,
+                        content = outcome.merged.contentJson,
+                        backgroundColor = outcome.merged.backgroundColor
+                    )
+                    titleSpans = loadTitleSpans(outcome.merged.contentJson)
+                    blocks = loadNoteContent(outcome.merged.contentJson)
+                } finally {
+                    applyingRemoteUpdate = false
+                }
+                if (outcome.conflictNotice != null) {
+                    liveAccessNotice = outcome.conflictNotice
+                }
+            }
         }
     }
 

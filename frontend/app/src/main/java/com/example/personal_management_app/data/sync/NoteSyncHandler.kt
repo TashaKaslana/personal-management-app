@@ -9,6 +9,9 @@ import com.example.personal_management_app.data.local.sync.SyncOperation
 import com.example.personal_management_app.data.local.sync.SyncQueueCoalescer
 import com.example.personal_management_app.data.local.sync.SyncQueueEntity
 import com.example.personal_management_app.data.local.sync.SyncState
+import com.example.personal_management_app.data.realtime.LiveNoteConflictEngine
+import com.example.personal_management_app.data.realtime.NoteSnapshot
+import com.example.personal_management_app.data.realtime.ThreeWayMergeResult
 import com.example.personal_management_app.data.remote.ApiResponse
 import com.example.personal_management_app.data.remote.BackendApi
 import com.example.personal_management_app.data.remote.CreateNoteRequest
@@ -181,7 +184,7 @@ class NoteSyncHandler @Inject constructor(
                 SyncTaskResult.Success
             }
 
-            response.code() == 409 -> handleVersionConflict(userId, local)
+            response.code() == 409 -> handleVersionConflict(userId, task, local)
             response.code() == 404 -> rescueNoteAsCopy(
                 userId = userId,
                 local = local,
@@ -203,6 +206,7 @@ class NoteSyncHandler @Inject constructor(
 
     private suspend fun handleVersionConflict(
         userId: String,
+        task: SyncQueueEntity,
         local: NoteEntity
     ): SyncTaskResult {
         val remoteResp = api.note.getNoteById(local.id)
@@ -233,6 +237,50 @@ class NoteSyncHandler @Inject constructor(
             }
             if (retryResp.code() != 409) {
                 classifyError(retryResp)?.let { return it }
+            }
+        }
+
+        // Case 3b: Non-overlapping block-level edits -> 3-way block merge and retry PUT once
+        val basePayload = task.payloadJson?.let {
+            runCatching { json.decodeFromString<BaseNoteSnapshotPayload>(it) }.getOrNull()
+        }
+        if (basePayload != null && remote.serverVersion != null) {
+            val baseSnap = NoteSnapshot(
+                title = basePayload.title,
+                contentJson = basePayload.content,
+                backgroundColor = basePayload.backgroundColor,
+                version = task.baseVersion ?: local.serverVersion ?: 0L
+            )
+            val localSnap = NoteSnapshot(
+                title = local.title,
+                contentJson = local.content,
+                backgroundColor = local.backgroundColor,
+                version = local.serverVersion ?: 0L
+            )
+            val remoteSnap = NoteSnapshot(
+                title = remote.title,
+                contentJson = remote.content,
+                backgroundColor = remote.backgroundColor,
+                version = remote.serverVersion
+            )
+            val mergeResult = LiveNoteConflictEngine.threeWayMerge(baseSnap, localSnap, remoteSnap)
+            if (mergeResult is ThreeWayMergeResult.CleanMerge) {
+                val mergedEntity = local.copy(
+                    title = mergeResult.merged.title,
+                    content = mergeResult.merged.contentJson,
+                    backgroundColor = mergeResult.merged.backgroundColor,
+                    serverVersion = remote.serverVersion
+                )
+                val retryResp = sendUpdateRequest(userId, mergedEntity, remote.serverVersion)
+                if (retryResp.isSuccessful) {
+                    val synced = retryResp.payload().toEntity(userId, isConflictCopy = false)
+                    noteDao.insertNote(synced)
+                    scheduler.apply(synced)
+                    return SyncTaskResult.Success
+                }
+                if (retryResp.code() != 409) {
+                    classifyError(retryResp)?.let { return it }
+                }
             }
         }
 

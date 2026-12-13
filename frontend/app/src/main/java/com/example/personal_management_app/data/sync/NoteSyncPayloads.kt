@@ -17,3 +17,10 @@ data class ArchivePayload(
 data class ReminderPayload(
     val reminder: NoteReminder? = null
 )
+
+@Serializable
+data class BaseNoteSnapshotPayload(
+    val title: String,
+    val content: String,
+    val backgroundColor: String
+)
