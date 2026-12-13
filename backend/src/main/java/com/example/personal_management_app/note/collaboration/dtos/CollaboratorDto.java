@@ -1,0 +1,14 @@
+package com.example.personal_management_app.note.collaboration.dtos;
+
+import com.example.personal_management_app.note.collaboration.enums.CollaboratorRole;
+
+import java.util.UUID;
+
+public record CollaboratorDto(
+        UUID userId,
+        String username,
+        String name,
+        String email,
+        CollaboratorRole role
+) {
+}

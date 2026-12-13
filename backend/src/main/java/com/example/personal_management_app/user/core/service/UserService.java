@@ -96,6 +96,13 @@ public class UserService {
             .orElseThrow(() -> new UserNotFoundException(id.toString()));
     }
 
+    public List<UserDto> findByIds(List<UUID> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        return userMapper.toDtoList(userRepository.findByIdIn(ids));
+    }
+
     @Transactional(readOnly = true)
     public Optional<String> findActiveEmail(UUID id) {
         return userRepository.findActiveEmail(id);

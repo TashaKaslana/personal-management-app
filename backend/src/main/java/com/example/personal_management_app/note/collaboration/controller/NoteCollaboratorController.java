@@ -1,6 +1,7 @@
 package com.example.personal_management_app.note.collaboration.controller;
 
 import com.example.personal_management_app.core.responses.RestApiResponse;
+import com.example.personal_management_app.note.collaboration.dtos.CollaboratorDto;
 import com.example.personal_management_app.note.collaboration.enums.CollaboratorRole;
 import com.example.personal_management_app.note.collaboration.service.NoteCollaborationService;
 import lombok.RequiredArgsConstructor;
@@ -13,7 +14,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.Map;
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -23,7 +24,7 @@ public class NoteCollaboratorController {
     private final NoteCollaborationService collaboration;
 
     @GetMapping
-    public ResponseEntity<RestApiResponse<Map<UUID, CollaboratorRole>>> collaborators(@PathVariable UUID id) {
+    public ResponseEntity<RestApiResponse<List<CollaboratorDto>>> collaborators(@PathVariable UUID id) {
         return RestApiResponse.success(collaboration.collaborators(id), "Note collaborators retrieved");
     }
 

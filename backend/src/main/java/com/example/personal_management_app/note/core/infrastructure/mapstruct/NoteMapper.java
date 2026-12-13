@@ -17,8 +17,12 @@ import com.example.personal_management_app.note.core.infrastructure.persistence.
 public interface NoteMapper {
 
     @Mapping(target = "tags", ignore = true)
+    @Mapping(target = "accessRole", ignore = true)
+    @Mapping(target = "collaboratorCount", ignore = true)
     NoteDto toDto(Note note);
 
+    @Mapping(target = "accessRole", ignore = true)
+    @Mapping(target = "collaboratorCount", ignore = true)
     NoteDto toDto(Note note, List<TagDto> tags);
 
     NoteTextStyle toStyle(NoteTextStyleDto style);

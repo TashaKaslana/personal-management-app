@@ -4,6 +4,8 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
 import com.example.personal_management_app.note.collaboration.enums.CollaboratorRole;
+import com.example.personal_management_app.note.collaboration.enums.NoteAccessRole;
+import com.example.personal_management_app.note.collaboration.infrastructure.persistence.entities.NoteCollaborator;
 import com.example.personal_management_app.note.core.dtos.UpdateNoteRequest;
 import com.example.personal_management_app.note.collaboration.service.NoteMembershipService;
 import com.example.personal_management_app.note.core.exception.StaleNoteVersionException;
@@ -27,6 +29,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import org.springframework.transaction.annotation.Propagation;
 import java.util.UUID;
 
@@ -225,7 +228,7 @@ public class NoteService {
         }
         note.setSearchText(noteSearchTextExtractor.extract(request.getTitle(), request.getContent()));
 
-        if (owner && request.getTagIds() != null) {
+        if (request.getTagIds() != null) {
             noteTagService.replaceTags(id, request.getTagIds());
         }
 
@@ -444,6 +447,13 @@ public class NoteService {
         requireOwner(getNoteEntity(noteId));
     }
 
+    public void requireVisible(UUID noteId) {
+        Note note = getNoteEntity(noteId);
+        if (!visible(note)) {
+            throw new NoteNotFoundException(noteId.toString());
+        }
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     public UUID lockOwnedNoteForSharing(UUID noteId) {
         Note note = getNoteEntity(noteId);
@@ -520,8 +530,12 @@ public class NoteService {
     }
 
     private NoteDto toDtoWithTags(Note note) {
+        UUID actor = getActorOrThrow();
         List<Tag> tags = noteTagService.findTagsByNote(note.getId());
-        return noteMapper.toDto(note, tagMapper.toDtoList(tags));
+        NoteDto dto = noteMapper.toDto(note, tagMapper.toDtoList(tags));
+        dto.setAccessRole(resolveAccessRole(note, actor, memberships.findRole(note.getId(), actor).orElse(null)));
+        dto.setCollaboratorCount((int) memberships.countByNoteId(note.getId()));
+        return dto;
     }
 
     private List<NoteDto> toDtoListWithTags(List<Note> notes) {
@@ -529,12 +543,33 @@ public class NoteService {
             return List.of();
         }
 
-        Map<UUID, List<Tag>> tagsByNoteId = noteTagService.findTagsByNoteIds(
-            notes.stream().map(Note::getId).toList()
-        );
+        UUID actor = getActorOrThrow();
+        List<UUID> noteIds = notes.stream().map(Note::getId).toList();
+        Map<UUID, List<Tag>> tagsByNoteId = noteTagService.findTagsByNoteIds(noteIds);
+        List<NoteCollaborator> allMembers = memberships.findByNoteIds(noteIds);
+        Map<UUID, Long> countByNoteId = allMembers.stream()
+            .collect(Collectors.groupingBy(m -> m.getId().noteId(), Collectors.counting()));
+        Map<UUID, CollaboratorRole> myRoleByNoteId = allMembers.stream()
+            .filter(m -> actor.equals(m.getId().userId()))
+            .collect(Collectors.toMap(m -> m.getId().noteId(), NoteCollaborator::getRole, (a, b) -> a));
 
         return notes.stream()
-            .map(note -> noteMapper.toDto(note, tagMapper.toDtoList(tagsByNoteId.getOrDefault(note.getId(), List.of()))))
+            .map(note -> {
+                NoteDto dto = noteMapper.toDto(note, tagMapper.toDtoList(tagsByNoteId.getOrDefault(note.getId(), List.of())));
+                dto.setAccessRole(resolveAccessRole(note, actor, myRoleByNoteId.get(note.getId())));
+                dto.setCollaboratorCount(countByNoteId.getOrDefault(note.getId(), 0L).intValue());
+                return dto;
+            })
             .toList();
+    }
+
+    private NoteAccessRole resolveAccessRole(Note note, UUID actor, CollaboratorRole memberRole) {
+        if (actor.equals(note.getCreatedBy())) {
+            return NoteAccessRole.OWNER;
+        }
+        if (memberRole == CollaboratorRole.EDITOR) {
+            return NoteAccessRole.EDITOR;
+        }
+        return NoteAccessRole.VIEWER;
     }
 }

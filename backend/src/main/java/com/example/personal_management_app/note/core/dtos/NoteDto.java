@@ -1,6 +1,7 @@
 package com.example.personal_management_app.note.core.dtos;
 
 import lombok.Data;
+import com.example.personal_management_app.note.collaboration.enums.NoteAccessRole;
 import com.example.personal_management_app.note.reminder.enums.ReminderRepeat;
 import com.example.personal_management_app.note.tag.dtos.TagDto;
 
@@ -28,4 +29,6 @@ public class NoteDto {
     private OffsetDateTime updatedAt;
     private UUID createdBy;
     private UUID updatedBy;
+    private NoteAccessRole accessRole;
+    private int collaboratorCount;
 }
