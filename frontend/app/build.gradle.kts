@@ -31,7 +31,7 @@ android {
             "BACKEND_URL must be an HTTP or HTTPS base URL"
         }
         buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
-        minSdk = 24
+        minSdk = 26
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
@@ -63,6 +63,7 @@ dependencies {
     implementation(libs.converter.kotlinx.serialization.v2110)
     implementation(libs.okhttp)
     implementation(libs.ably.pubsub.device)
+    implementation(libs.automerge)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
