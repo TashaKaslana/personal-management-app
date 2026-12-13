@@ -3,6 +3,7 @@ Thumbs.db
 
 # Root IDE / caches (Android project lives in frontend/)
 .idea/
+.vscode/
 .gradle/
 .kotlin/
 build/

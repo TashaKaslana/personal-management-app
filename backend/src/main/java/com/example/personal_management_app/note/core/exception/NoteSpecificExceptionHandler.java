@@ -3,6 +3,7 @@ package com.example.personal_management_app.note.core.exception;
 import lombok.extern.slf4j.Slf4j;
 import com.example.personal_management_app.core.responses.RestApiResponse;
 import com.example.personal_management_app.core.utils.HttpRequestUtils;
+import com.example.personal_management_app.note.realtime.exception.RealtimeUnavailableException;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.ResponseEntity;
@@ -49,6 +50,14 @@ public class NoteSpecificExceptionHandler {
                                                                                   WebRequest request) {
         log.debug("Note Tag Not Assigned: {}", ex.getMessage());
         return RestApiResponse.notFound(HttpRequestUtils.getRequestPath(request), ex.getMessage());
+    }
+
+    @ExceptionHandler(RealtimeUnavailableException.class)
+    public ResponseEntity<RestApiResponse<Void>> handleRealtimeUnavailable(RealtimeUnavailableException ex,
+                                                                           WebRequest request) {
+        log.warn("Realtime Unavailable: {}", ex.getMessage());
+        return RestApiResponse.serviceUnavailable(HttpRequestUtils.getRequestPath(request),
+                ex.getMessage());
     }
 
     // Generic note domain exception handler
