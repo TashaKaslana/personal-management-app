@@ -1,6 +1,7 @@
 package com.example.personal_management_app.note.core.service;
 
 import lombok.RequiredArgsConstructor;
+import com.example.personal_management_app.note.collaboration.service.NoteMembershipService;
 import com.example.personal_management_app.note.core.exception.NoteNotFoundException;
 import com.example.personal_management_app.note.core.exception.NoteTagAlreadyAssignedException;
 import com.example.personal_management_app.note.core.exception.NoteTagNotAssignedException;
@@ -36,14 +37,15 @@ public class NoteTagService {
     private final NoteTagRepository noteTagRepository;
     private final NoteRepository noteRepository;
     private final TagRepository tagRepository;
+    private final NoteMembershipService memberships;
     private final CurrentUserProvider currentUserProvider;
 
     /**
-     * Assign tag to note
+     * Assign tag to note (per-user personal tags: any visible member can attach their own tags).
      */
     @Transactional
     public void assignTagToNote(UUID noteId, UUID tagId) {
-        Note note = ownedNote(noteId);
+        Note note = visibleNote(noteId);
 
         Tag tag = tagRepository.findByIdAndOwnerId(tagId, currentOwnerId())
             .orElseThrow(() -> new TagNotFoundException(tagId.toString()));
@@ -66,11 +68,14 @@ public class NoteTagService {
     }
 
     /**
-     * Remove tag from note
+     * Remove tag from note (scoped to the current user's own tags).
      */
     @Transactional
     public void removeTagFromNote(UUID noteId, UUID tagId) {
-        ownedNote(noteId);
+        visibleNote(noteId);
+        tagRepository.findByIdAndOwnerId(tagId, currentOwnerId())
+            .orElseThrow(() -> new TagNotFoundException(tagId.toString()));
+
         NoteTagId id = new NoteTagId();
         id.setNoteId(noteId);
         id.setTagId(tagId);
@@ -94,22 +99,22 @@ public class NoteTagService {
     }
 
     /**
-     * Find all tags attached to a note
+     * Find all tags attached to a note that belong to the current user.
      */
     public List<Tag> findTagsByNote(UUID noteId) {
-        return noteTagRepository.findByIdNoteId(noteId).stream()
+        return noteTagRepository.findByIdNoteIdAndTagOwnerId(noteId, currentOwnerId()).stream()
             .map(NoteTag::getTag)
             .toList();
     }
 
     /**
-     * Bulk: group tags by note ID (used to enrich note lists without N+1 queries)
+     * Bulk: group current user's tags by note ID (used to enrich note lists without N+1 queries)
      */
     public Map<UUID, List<Tag>> findTagsByNoteIds(List<UUID> noteIds) {
         if (noteIds == null || noteIds.isEmpty()) {
             return Map.of();
         }
-        return noteTagRepository.findByIdNoteIdIn(noteIds).stream()
+        return noteTagRepository.findByIdNoteIdInAndTagOwnerId(noteIds, currentOwnerId()).stream()
             .collect(Collectors.groupingBy(
                 noteTag -> noteTag.getId().getNoteId(),
                 Collectors.mapping(NoteTag::getTag, Collectors.toList())
@@ -149,29 +154,31 @@ public class NoteTagService {
     }
 
     /**
-     * Replace the full tag set of a note with the given tag ids.
-     * A tag that does not exist is an error; an empty list clears all tags.
+     * Replace the current user's personal tag set on a note with the given tag ids.
+     * Never modifies other users' personal tags on the same note.
      */
     @Transactional
     public void replaceTags(UUID noteId, List<UUID> tagIds) {
-        Note note = ownedNote(noteId);
+        Note note = visibleNote(noteId);
+        UUID actor = currentOwnerId();
 
         List<UUID> distinctTagIds = tagIds.stream().distinct().toList();
 
         if (distinctTagIds.isEmpty()) {
-            noteTagRepository.deleteAllByIdNoteId(noteId);
+            noteTagRepository.deleteAllByIdNoteIdAndTagOwnerId(noteId, actor);
             return;
         }
 
-        // Verify all tags exist
-        List<Tag> tags = tagRepository.findByIdInAndOwnerId(distinctTagIds, currentOwnerId());
+        // Verify all tags exist and belong to the current user
+        List<Tag> tags = tagRepository.findByIdInAndOwnerId(distinctTagIds, actor);
         if (tags.size() != distinctTagIds.size()) {
             throw new TagNotFoundException(TagError.TAG_LIST_NOT_FOUND, distinctTagIds.toString());
         }
         Map<UUID, Tag> tagsById = tags.stream()
             .collect(Collectors.toMap(Tag::getId, tag -> tag));
 
-        Set<UUID> existingTagIds = noteTagRepository.findByIdNoteId(noteId).stream()
+        List<NoteTag> existingOwnedLinks = noteTagRepository.findByIdNoteIdAndTagOwnerId(noteId, actor);
+        Set<UUID> existingTagIds = existingOwnedLinks.stream()
             .map(noteTag -> noteTag.getId().getTagId())
             .collect(Collectors.toSet());
 
@@ -194,13 +201,21 @@ public class NoteTagService {
             noteTagRepository.saveAll(toAdd);
         }
 
-        // Remove links that are no longer wanted
-        List<NoteTag> toRemove = noteTagRepository.findByIdNoteId(noteId).stream()
+        // Remove links belonging to the current user that are no longer wanted
+        List<NoteTag> toRemove = existingOwnedLinks.stream()
             .filter(noteTag -> !distinctTagIds.contains(noteTag.getId().getTagId()))
             .toList();
         if (!toRemove.isEmpty()) {
             noteTagRepository.deleteAll(toRemove);
         }
+    }
+
+    /**
+     * Remove a specific user's personal tag links from a note (e.g. when removed as a collaborator).
+     */
+    @Transactional
+    public int removeUserTagsFromNote(UUID noteId, UUID userId) {
+        return noteTagRepository.deleteAllByIdNoteIdAndTagOwnerId(noteId, userId);
     }
 
     /**
@@ -236,9 +251,11 @@ public class NoteTagService {
     public long count() {
         return noteTagRepository.count();
     }
-    private Note ownedNote(UUID noteId) {
+    private Note visibleNote(UUID noteId) {
+        UUID actor = currentOwnerId();
         return noteRepository.findById(noteId)
-                .filter(note -> currentOwnerId().equals(note.getCreatedBy()))
+                .filter(note -> actor.equals(note.getCreatedBy())
+                        || (note.getDeletedAt() == null && memberships.contains(note.getId(), actor)))
                 .orElseThrow(() -> new NoteNotFoundException(noteId.toString()));
     }
 
