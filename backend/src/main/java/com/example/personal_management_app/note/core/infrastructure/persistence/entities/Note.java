@@ -119,4 +119,14 @@ public class Note extends BaseFullAuditEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "reminder_repeat", length = 16)
     private ReminderRepeat reminderRepeat;
+
+    /**
+     * Compacted Automerge binary CRDT state (source of truth for CRDT co-editing).
+     * Lazily initialized on first CRDT sync/read when null.
+     */
+    @Column(name = "crdt_state", columnDefinition = "bytea")
+    private byte[] crdtState;
+
+    @Column(name = "crdt_updated_at")
+    private OffsetDateTime crdtUpdatedAt;
 }

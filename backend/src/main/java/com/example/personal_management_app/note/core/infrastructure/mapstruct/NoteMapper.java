@@ -36,6 +36,8 @@ public interface NoteMapper {
     @Mapping(target = "archivedAt", ignore = true)
     @Mapping(target = "deletedAt", ignore = true)
     @Mapping(target = "searchText", ignore = true)
+    @Mapping(target = "crdtState", ignore = true)
+    @Mapping(target = "crdtUpdatedAt", ignore = true)
     @Mapping(target = "titleStyle", source = "titleStyle", defaultExpression = "java(new NoteTextStyle())")
     @Mapping(target = "contentStyle", source = "contentStyle", defaultExpression = "java(new NoteTextStyle())")
     Note toEntity(CreateNoteRequest request);
