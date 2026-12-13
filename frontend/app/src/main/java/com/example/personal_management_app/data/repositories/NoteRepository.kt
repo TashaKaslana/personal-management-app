@@ -51,6 +51,8 @@ class NoteRepository @Inject constructor(
         session?.let { noteDao.getTrashNotesFlow(it.userId) } ?: flowOf(emptyList())
     }
 
+    fun observeById(id: String): Flow<NoteEntity?> = noteDao.getNoteByIdFlow(id)
+
     internal suspend fun refresh(uid: String) {
         if (currentUserId == uid) {
             syncEngine.syncNow(setOf(SyncDomain.NOTE))

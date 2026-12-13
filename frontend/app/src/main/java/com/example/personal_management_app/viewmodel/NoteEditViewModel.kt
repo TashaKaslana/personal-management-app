@@ -8,14 +8,27 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.personal_management_app.core.service.SessionManager
 import com.example.personal_management_app.data.entities.NoteReminder
+import com.example.personal_management_app.data.local.sync.SyncDomain
 import com.example.personal_management_app.data.mapper.NoteMapper
+import com.example.personal_management_app.data.realtime.AblyLiveNoteSessionFactory
+import com.example.personal_management_app.data.realtime.CollaboratorPresence
+import com.example.personal_management_app.data.realtime.LiveConnectionState
+import com.example.personal_management_app.data.realtime.LiveNoteOp
+import com.example.personal_management_app.data.realtime.LiveNoteSession
 import com.example.personal_management_app.data.remote.CollaboratorDto
 import com.example.personal_management_app.data.repositories.NoteCollaboratorRepository
 import com.example.personal_management_app.data.repositories.NoteRepository
 import com.example.personal_management_app.data.sync.SyncEngine
 import com.example.personal_management_app.dtos.NoteEditDto
 import com.example.personal_management_app.dtos.NoteTextStyle
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import com.example.personal_management_app.ui.components.note.NoteBlock
 import com.example.personal_management_app.ui.components.note.NoteCaret
@@ -43,11 +56,35 @@ class NoteEditViewModel @Inject constructor(
     private val mapper: NoteMapper,
     private val noteRepository: NoteRepository,
     private val collaboratorRepository: NoteCollaboratorRepository,
+    private val liveSessionFactory: AblyLiveNoteSessionFactory,
+    private val sessionManager: SessionManager,
     private val syncEngine: SyncEngine,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
     val isOnline get() = syncEngine.isOnline
     private val noteId: String? = savedStateHandle.get<String>("noteId")
+
+    private val _liveConnectionState = MutableStateFlow(LiveConnectionState.IDLE)
+    val liveConnectionState: StateFlow<LiveConnectionState> = _liveConnectionState.asStateFlow()
+
+    private val _activeCollaborators = MutableStateFlow<List<CollaboratorPresence>>(emptyList())
+    val activeCollaborators: StateFlow<List<CollaboratorPresence>> = _activeCollaborators.asStateFlow()
+
+    var liveAccessNotice by mutableStateOf<String?>(null)
+        private set
+
+    private var liveSession: LiveNoteSession? = null
+    private var liveSessionCollectorsJob: Job? = null
+    private var opPublishJob: Job? = null
+    private var autoSaveJob: Job? = null
+    private var currentServerVersion: Long? = noteId?.let { noteRepository.get(it)?.serverVersion }
+    private var localLiveSeq: Long = 0L
+    private var hasLocalDirtyEdits: Boolean = false
+    private var applyingRemoteUpdate: Boolean = false
+
+    fun consumeLiveAccessNotice() {
+        liveAccessNotice = null
+    }
 
     var collaborators by mutableStateOf<List<CollaboratorDto>>(emptyList())
         private set
@@ -321,6 +358,7 @@ class NoteEditViewModel @Inject constructor(
 
     fun updateBackground(background: String) {
         note = note?.copy(backgroundColor = background)
+        onLocalMutation()
     }
 
     fun pin() {
@@ -367,7 +405,9 @@ class NoteEditViewModel @Inject constructor(
     suspend fun saveDraft() {
         val entity = mapper.toEntity(note) ?: return
         if (noteId == null && entity.title == newNote.title && entity.content == newNote.content) return
+        autoSaveJob?.cancel()
         noteRepository.saveDraft(entity, noteId == null)
+        hasLocalDirtyEdits = false
     }
 
     fun delete() {
@@ -607,5 +647,190 @@ class NoteEditViewModel @Inject constructor(
     private fun commit(next: List<NoteBlock>) {
         blocks = next
         note = note?.copy(content = saveNoteContent(next, titleSpans))
+        if (!applyingRemoteUpdate) {
+            onLocalMutation()
+        }
+    }
+
+    init {
+        if (noteId != null) {
+            observeLocalNoteChanges(noteId)
+            observeConnectivityForLiveSession(noteId)
+        }
+    }
+
+    private fun observeLocalNoteChanges(id: String) {
+        viewModelScope.launch {
+            noteRepository.observeById(id).collect { entity ->
+                if (entity == null) return@collect
+                currentServerVersion = entity.serverVersion
+                if (!hasLocalDirtyEdits) {
+                    val incoming = mapper.toEditDto(entity) ?: return@collect
+                    applyingRemoteUpdate = true
+                    try {
+                        note = incoming
+                        titleSpans = loadTitleSpans(incoming.content)
+                        blocks = loadNoteContent(incoming.content)
+                    } finally {
+                        applyingRemoteUpdate = false
+                    }
+                }
+                if (isOnline.value && liveSession == null && entity.serverVersion != null && entity.deletedAt == null) {
+                    startLiveSession(id)
+                }
+            }
+        }
+    }
+
+    private fun observeConnectivityForLiveSession(id: String) {
+        viewModelScope.launch {
+            isOnline.collectLatest { online ->
+                if (online) {
+                    val current = note
+                    if (current != null && current.deletedAt == null && currentServerVersion != null) {
+                        startLiveSession(id)
+                    }
+                } else {
+                    stopLiveSession()
+                    _liveConnectionState.value = LiveConnectionState.OFFLINE
+                }
+            }
+        }
+    }
+
+    private fun startLiveSession(id: String) {
+        if (liveSession != null) return
+        val session = sessionManager.sessionState.value ?: return
+        val current = note ?: return
+        val created = liveSessionFactory.create()
+        liveSession = created
+
+        val myPresence = CollaboratorPresence(
+            userId = session.userId,
+            displayName = session.username.ifBlank { "User" },
+            role = current.accessRole,
+            focusedBlockId = caret.blockId.ifBlank { null },
+            isTyping = false
+        )
+        created.start(
+            noteId = id,
+            myPresence = myPresence,
+            canPublish = !current.isViewer
+        )
+
+        liveSessionCollectorsJob?.cancel()
+        liveSessionCollectorsJob = viewModelScope.launch {
+            launch {
+                created.connectionState.collect { _liveConnectionState.value = it }
+            }
+            launch {
+                created.activeCollaborators.collect { _activeCollaborators.value = it }
+            }
+            launch {
+                created.remoteOps.collect { op -> applyRemoteOp(op) }
+            }
+            launch {
+                created.committedEvents.collect { event ->
+                    val localVer = currentServerVersion ?: -1L
+                    if (event.version > localVer && !hasLocalDirtyEdits) {
+                        syncEngine.syncNow(setOf(SyncDomain.NOTE))
+                    }
+                }
+            }
+            launch {
+                created.accessChangedEvents.collect { event ->
+                    val myUid = sessionManager.sessionState.value?.userId ?: return@collect
+                    if (event.targetUserId == myUid) {
+                        if (event.newRole == null) {
+                            stopLiveSession()
+                            _liveConnectionState.value = LiveConnectionState.REVOKED
+                            liveAccessNotice = "Quyền truy cập ghi chú này đã bị thu hồi"
+                        } else {
+                            note = note?.copy(accessRole = event.newRole)
+                            if (event.newRole.equals("VIEWER", ignoreCase = true)) {
+                                liveAccessNotice = "Quyền của bạn đã chuyển sang Chỉ xem"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopLiveSession() {
+        liveSessionCollectorsJob?.cancel()
+        liveSessionCollectorsJob = null
+        liveSession?.close()
+        liveSession = null
+        _activeCollaborators.value = emptyList()
+    }
+
+    private fun onLocalMutation() {
+        hasLocalDirtyEdits = true
+        val current = note ?: return
+        val session = sessionManager.sessionState.value
+        val baseVer = currentServerVersion
+
+        liveSession?.updatePresence(caret.blockId.ifBlank { null }, isTyping = true)
+
+        if (noteId != null && baseVer != null && session != null && !current.isViewer) {
+            opPublishJob?.cancel()
+            opPublishJob = viewModelScope.launch {
+                delay(200L)
+                val latest = note ?: return@launch
+                localLiveSeq += 1L
+                liveSession?.publishOp(
+                    LiveNoteOp(
+                        opType = "op.sync",
+                        baseVersion = currentServerVersion ?: baseVer,
+                        liveSeq = localLiveSeq,
+                        clientId = session.userId,
+                        blockId = caret.blockId.ifBlank { null },
+                        title = latest.title,
+                        contentJson = latest.content,
+                        backgroundColor = latest.backgroundColor
+                    )
+                )
+            }
+        }
+
+        if (noteId != null && isOnline.value && !current.isViewer) {
+            autoSaveJob?.cancel()
+            autoSaveJob = viewModelScope.launch {
+                delay(2000L)
+                saveDraft()
+                liveSession?.updatePresence(caret.blockId.ifBlank { null }, isTyping = false)
+            }
+        }
+    }
+
+    private fun applyRemoteOp(op: LiveNoteOp) {
+        val localVer = currentServerVersion ?: return
+        if (op.baseVersion < localVer) return
+        localLiveSeq = max(localLiveSeq, op.liveSeq)
+
+        val current = note ?: return
+        applyingRemoteUpdate = true
+        try {
+            val nextTitle = op.title ?: current.title
+            val nextContent = op.contentJson ?: current.content
+            val nextBg = op.backgroundColor ?: current.backgroundColor
+            note = current.copy(
+                title = nextTitle,
+                content = nextContent,
+                backgroundColor = nextBg
+            )
+            titleSpans = loadTitleSpans(nextContent)
+            blocks = loadNoteContent(nextContent)
+        } finally {
+            applyingRemoteUpdate = false
+        }
+    }
+
+    override fun onCleared() {
+        opPublishJob?.cancel()
+        autoSaveJob?.cancel()
+        stopLiveSession()
+        super.onCleared()
     }
 }
