@@ -174,6 +174,8 @@ fun RegisterScreen(
                                 error.localizedMessage ?: "Không thể kết nối máy chủ"
                             } catch (error: HttpException) {
                                 "Yêu cầu thất bại (HTTP ${error.code()})"
+                            } catch (error: Exception) {
+                                error.localizedMessage ?: "Đã xảy ra lỗi không mong muốn"
                             }
                             submitting = false
                             errorMessage = error ?: ""
