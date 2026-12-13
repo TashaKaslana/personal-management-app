@@ -2,6 +2,7 @@ package com.example.personal_management_app.ui.components.note
 
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -171,6 +172,44 @@ fun selectionHasStyle(
     return (from until to).all { flags[it].has(style) }
 }
 
+/**
+ * Reconciles an external [externalText] / [selectionOverride] update with the local Compose
+ * [TextFieldValue] while protecting active IME compositions (e.g., Vietnamese Telex/VNI).
+ *
+ * - While [current.composition] is non-null, returns [current] unchanged so diacritic composition
+ *   is never interrupted.
+ * - Otherwise, if [externalText] differs from [current.text] or a new [selectionOverride] is
+ *   provided, returns a [TextFieldValue] with [externalText] and either the CRDT-resolved
+ *   [selectionOverride] or the clamped existing selection.
+ */
+internal fun reconcileExternalTextFieldValue(
+    current: TextFieldValue,
+    externalText: String,
+    selectionOverride: TextRange? = null
+): TextFieldValue {
+    if (current.composition != null) {
+        return current
+    }
+    if (current.text == externalText && selectionOverride == null) {
+        return current
+    }
+    val nextSelection = if (selectionOverride != null) {
+        TextRange(
+            selectionOverride.start.coerceIn(0, externalText.length),
+            selectionOverride.end.coerceIn(0, externalText.length)
+        )
+    } else {
+        TextRange(
+            current.selection.start.coerceIn(0, externalText.length),
+            current.selection.end.coerceIn(0, externalText.length)
+        )
+    }
+    return TextFieldValue(
+        text = externalText,
+        selection = nextSelection
+    )
+}
+
 @Composable
 fun NoteStyledField(
     text: String,
@@ -180,21 +219,60 @@ fun NoteStyledField(
     modifier: Modifier = Modifier,
     fieldKey: Any = Unit,
     focusRequester: FocusRequester? = null,
-    readOnly: Boolean = false
+    readOnly: Boolean = false,
+    selectionOverride: TextRange? = null,
+    selectionOverrideRevision: Long = 0L,
+    onCompositionChanged: (Boolean) -> Unit = {}
 ) {
     var fieldValue by remember(fieldKey) {
         mutableStateOf(TextFieldValue(text, TextRange(text.length)))
     }
-    if (fieldValue.text != text) {
-        fieldValue = TextFieldValue(text, TextRange(text.length))
+    var lastAppliedOverrideRevision by remember(fieldKey) { mutableStateOf(0L) }
+    var lastReportedComposing by remember(fieldKey) { mutableStateOf(false) }
+
+    val activeOverride = if (
+        selectionOverride != null &&
+        selectionOverrideRevision != lastAppliedOverrideRevision &&
+        fieldValue.composition == null
+    ) {
+        lastAppliedOverrideRevision = selectionOverrideRevision
+        selectionOverride
+    } else {
+        null
     }
 
+    val reconciled = reconcileExternalTextFieldValue(
+        current = fieldValue,
+        externalText = text,
+        selectionOverride = activeOverride
+    )
+    if (reconciled !== fieldValue) {
+        fieldValue = reconciled
+    }
+
+    DisposableEffect(fieldKey) {
+        onDispose {
+            if (lastReportedComposing) {
+                lastReportedComposing = false
+                onCompositionChanged(false)
+            }
+        }
+    }
+
+    val displayText = if (fieldValue.composition != null) fieldValue.text else text
+    val styledValue = fieldValue.copy(annotatedString = buildStyledText(displayText, spans))
+
     BasicTextField(
-        value = fieldValue.copy(annotatedString = buildStyledText(text, spans)),
+        value = styledValue,
         onValueChange = { next ->
             if (readOnly) return@BasicTextField
+            val nextComposing = next.composition != null
             fieldValue = next
             onEdit(next.text, next.selection.min, next.selection.max)
+            if (nextComposing != lastReportedComposing) {
+                lastReportedComposing = nextComposing
+                onCompositionChanged(nextComposing)
+            }
         },
         readOnly = readOnly,
         textStyle = style,
@@ -208,7 +286,10 @@ fun NoteStyledField(
             )
             .onFocusChanged { state ->
                 if (state.isFocused && !readOnly) {
-                    onEdit(text, fieldValue.selection.min, fieldValue.selection.max)
+                    onEdit(fieldValue.text, fieldValue.selection.min, fieldValue.selection.max)
+                } else if (!state.isFocused && lastReportedComposing) {
+                    lastReportedComposing = false
+                    onCompositionChanged(false)
                 }
             }
     )

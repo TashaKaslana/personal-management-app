@@ -314,6 +314,8 @@ fun NoteEditScreen(
                     },
                     contentColor = contentColor,
                     readOnly = readOnly,
+                    caretOverride = viewModel.caretOverride,
+                    onTitleCompositionChanged = viewModel::onFieldCompositionChanged,
                     bodyContent = {
                         NoteRenderer(
                             blocks = viewModel.blocks,
@@ -326,7 +328,9 @@ fun NoteEditScreen(
                             pendingPanelFocusId = viewModel.pendingPanelFocusId,
                             focusedPanelId = viewModel.focusedPanelId(),
                             onPanelFocusConsumed = viewModel::consumePanelFocus,
-                            readOnly = readOnly
+                            readOnly = readOnly,
+                            caretOverride = viewModel.caretOverride,
+                            onCompositionChanged = viewModel::onFieldCompositionChanged
                         )
                     }
                 )
