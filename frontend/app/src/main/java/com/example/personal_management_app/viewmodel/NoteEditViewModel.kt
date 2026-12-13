@@ -7,12 +7,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
-import com.example.personal_management_app.dtos.NoteEditDto
+import androidx.lifecycle.viewModelScope
 import com.example.personal_management_app.data.entities.NoteReminder
-import com.example.personal_management_app.dtos.NoteTextStyle
 import com.example.personal_management_app.data.mapper.NoteMapper
+import com.example.personal_management_app.data.remote.CollaboratorDto
+import com.example.personal_management_app.data.repositories.NoteCollaboratorRepository
 import com.example.personal_management_app.data.repositories.NoteRepository
 import com.example.personal_management_app.data.sync.SyncEngine
+import com.example.personal_management_app.dtos.NoteEditDto
+import com.example.personal_management_app.dtos.NoteTextStyle
+import kotlinx.coroutines.launch
 import com.example.personal_management_app.ui.components.note.NoteBlock
 import com.example.personal_management_app.ui.components.note.NoteCaret
 import com.example.personal_management_app.ui.components.note.NoteHeading
@@ -38,11 +42,92 @@ import java.util.UUID
 class NoteEditViewModel @Inject constructor(
     private val mapper: NoteMapper,
     private val noteRepository: NoteRepository,
+    private val collaboratorRepository: NoteCollaboratorRepository,
     private val syncEngine: SyncEngine,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
     val isOnline get() = syncEngine.isOnline
     private val noteId: String? = savedStateHandle.get<String>("noteId")
+
+    var collaborators by mutableStateOf<List<CollaboratorDto>>(emptyList())
+        private set
+
+    var collaboratorsLoading by mutableStateOf(false)
+        private set
+
+    var collaboratorError by mutableStateOf<String?>(null)
+        private set
+
+    fun loadCollaborators() {
+        val current = note ?: return
+        viewModelScope.launch {
+            collaboratorsLoading = true
+            collaboratorError = null
+            collaboratorRepository.listCollaborators(current.id)
+                .onSuccess { list ->
+                    collaborators = list
+                    note = note?.copy(collaboratorCount = list.size)
+                }
+                .onFailure { err ->
+                    collaboratorError = err.message ?: "Không thể tải danh sách cộng tác viên"
+                }
+            collaboratorsLoading = false
+        }
+    }
+
+    fun inviteCollaborator(emailOrUsername: String, role: String) {
+        val current = note ?: return
+        viewModelScope.launch {
+            collaboratorsLoading = true
+            collaboratorError = null
+            if (noteId == null) {
+                saveDraft()
+            }
+            collaboratorRepository.inviteByIdentifier(current.id, emailOrUsername, role)
+                .onSuccess { list ->
+                    collaborators = list
+                    note = note?.copy(collaboratorCount = list.size)
+                }
+                .onFailure { err ->
+                    collaboratorError = err.message ?: "Không thể mời cộng tác viên"
+                }
+            collaboratorsLoading = false
+        }
+    }
+
+    fun updateCollaboratorRole(userId: String, role: String) {
+        val current = note ?: return
+        viewModelScope.launch {
+            collaboratorsLoading = true
+            collaboratorError = null
+            collaboratorRepository.updateRole(current.id, userId, role)
+                .onSuccess { list ->
+                    collaborators = list
+                    note = note?.copy(collaboratorCount = list.size)
+                }
+                .onFailure { err ->
+                    collaboratorError = err.message ?: "Không thể cập nhật quyền"
+                }
+            collaboratorsLoading = false
+        }
+    }
+
+    fun removeCollaborator(userId: String) {
+        val current = note ?: return
+        viewModelScope.launch {
+            collaboratorsLoading = true
+            collaboratorError = null
+            collaboratorRepository.removeCollaborator(current.id, userId)
+                .onSuccess { list ->
+                    collaborators = list
+                    note = note?.copy(collaboratorCount = list.size)
+                }
+                .onFailure { err ->
+                    collaboratorError = err.message ?: "Không thể xóa cộng tác viên"
+                }
+            collaboratorsLoading = false
+        }
+    }
 
     var newNote: NoteEditDto = NoteEditDto(
         id = UUID.randomUUID().toString(),
