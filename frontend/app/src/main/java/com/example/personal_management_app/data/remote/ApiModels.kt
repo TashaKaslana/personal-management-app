@@ -190,6 +190,31 @@ data class UpdateNoteRequest(
 )
 
 @Serializable
+data class NoteCrdtSyncRequest(
+    val changesBase64: String? = null,
+    val syncMessageBase64: String? = null,
+)
+
+@Serializable
+data class NoteCrdtSyncResponse(
+    val noteId: String,
+    val version: Long,
+    val serverDeltaBase64: String? = null,
+    val syncMessageBase64: String? = null,
+    val title: String? = null,
+    val content: String? = null,
+    val crdtUpdatedAt: String? = null,
+)
+
+@Serializable
+data class NoteCrdtStateResponse(
+    val noteId: String,
+    val version: Long,
+    val crdtStateBase64: String,
+    val crdtUpdatedAt: String? = null,
+)
+
+@Serializable
 data class UpdateUserRequest(
     val name: String? = null,
     val username: String? = null,
