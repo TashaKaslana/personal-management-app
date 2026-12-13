@@ -9,9 +9,11 @@ import com.example.personal_management_app.note.collaboration.infrastructure.per
 import com.example.personal_management_app.note.core.exception.NoteAccessDeniedException;
 import com.example.personal_management_app.note.core.service.NoteService;
 import com.example.personal_management_app.note.core.service.NoteTagService;
+import com.example.personal_management_app.note.realtime.events.NoteAccessChangedEvent;
 import com.example.personal_management_app.user.core.dtos.UserDto;
 import com.example.personal_management_app.user.core.service.UserService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,6 +32,7 @@ public class NoteCollaborationService {
     private final NoteService notes;
     private final NoteTagService noteTags;
     private final UserService users;
+    private final ApplicationEventPublisher eventPublisher;
 
     public List<CollaboratorDto> collaborators(UUID noteId) {
         notes.requireVisible(noteId);
@@ -66,7 +69,8 @@ public class NoteCollaborationService {
         NoteCollaboratorId id = new NoteCollaboratorId(noteId, userId);
         if (members.findById(id).map(NoteCollaborator::getRole).orElse(null) != role) {
             members.save(mapper.toEntity(id, role));
-            notes.advanceSharingVersion(noteId);
+            long nextVersion = notes.advanceSharingVersion(noteId);
+            eventPublisher.publishEvent(new NoteAccessChangedEvent(noteId, userId, role, nextVersion));
         }
     }
 
@@ -76,7 +80,8 @@ public class NoteCollaborationService {
         members.findById(new NoteCollaboratorId(noteId, userId)).ifPresent(member -> {
             members.delete(member);
             noteTags.removeUserTagsFromNote(noteId, userId);
-            notes.advanceSharingVersion(noteId);
+            long nextVersion = notes.advanceSharingVersion(noteId);
+            eventPublisher.publishEvent(new NoteAccessChangedEvent(noteId, userId, null, nextVersion));
         });
     }
 }

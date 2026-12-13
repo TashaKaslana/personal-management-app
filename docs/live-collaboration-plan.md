@@ -258,7 +258,7 @@ When User B regains connectivity (while still on `NoteEditScreen` or upon reopen
 
 | Area | Change | Details |
 | :--- | :--- | :--- |
-| **Dependencies** | Add `io.ably:ably-java` to `backend/build.gradle` | Used server-side only (`AblyRest`) for signing `TokenRequest` and publishing `note.committed` / `access.changed`. |
+| **Dependencies** | Add `io.ably.pubsub:server:2.2.0` to `backend/build.gradle` | Used server-side only (`PubSubHttpClient`) for signing `TokenRequest` and publishing `note.committed` / `access.changed`. |
 | **Config** | `AblyProperties` (`ably.api-key`, `ably.token-ttl-seconds`) | Loaded from environment variable `ABLY_API_KEY`; fail-safe disabled mode for local unit tests. |
 | **`NoteDto`** | Add `accessRole` (`OWNER`, `EDITOR`, `VIEWER`) and `collaboratorCount` | Populated in `NoteService.toDtoWithTags` / `toDtoListWithTags` (batch query `note_collaborators` to avoid N+1). |
 | **Collaborator List API** | Update `GET /notes/{id}/collaborators` | Allow any `VISIBLE` member (not only `OWNER`) to list collaborators, returning `List<CollaboratorDto(userId, username, email, role)>` instead of raw `Map<UUID, CollaboratorRole>` so FE can render names/avatars without N+1 `GET /users/{id}` calls. |
@@ -271,7 +271,7 @@ When User B regains connectivity (while still on `NoteEditScreen` or upon reopen
 ## 7. Frontend Architecture & UI Changes
 
 ### 7.1 Data Layer
-* **Dependency:** Add `io.ably:ably-android` to `frontend/gradle/libs.versions.toml` & `app/build.gradle.kts`.
+* **Dependency:** Add `io.ably.pubsub:device:2.2.0` to `frontend/gradle/libs.versions.toml` & `app/build.gradle.kts`.
 * **`NoteEntity` (Room migration v4 -> v5):**
   * Add `ownerId: String = ""` (mapped from `NoteDto.createdBy`).
   * Add `accessRole: String = "OWNER"` (`OWNER`, `EDITOR`, `VIEWER`).
@@ -320,12 +320,12 @@ When User B regains connectivity (while still on `NoteEditScreen` or upon reopen
 4. **Frontend:** Build `NoteCollaboratorRepository` and the **Share / Collaborators Bottom Sheet** UI so owners can invite/manage collaborators end-to-end.
 
 ### Phase 2: Backend-Signed Ably Token Auth & Server Events
-1. **Backend:** Add `io.ably:ably-java`, `AblyProperties`, and `POST /notes/{id}/realtime/token` returning role-scoped signed `TokenRequest`.
+1. **Backend:** Add `io.ably.pubsub:server:2.2.0`, `AblyProperties`, and `POST /notes/{id}/realtime/token` returning role-scoped signed `TokenRequest`.
 2. **Backend:** Add `NoteRealtimePublisher` (`AFTER_COMMIT` listener) to publish `note.committed` and `access.changed` to `note:{id}` and `user:{userId}`.
 3. **Tests:** Integration tests verifying `OWNER`/`EDITOR`/`VIEWER` token capabilities, `403` for unauthorized users, and `403` for trashed notes.
 
 ### Phase 3: Frontend Live Presence & Real-Time Ops
-1. **Frontend:** Add `io.ably:ably-android`, `NoteRealtimeApi`, `AblyRealtimeClient`, and `LiveNoteSession`.
+1. **Frontend:** Add `io.ably.pubsub:device:2.2.0`, `NoteRealtimeApi`, `AblyRealtimeClient`, and `LiveNoteSession`.
 2. **Frontend:** Wire `LiveNoteSession` into `NoteEditViewModel` with presence (avatar stack + active block indicator) and throttled block/title op publishing.
 3. **Frontend:** Add debounced auto-save checkpointing (`PUT /notes/{id}`) so live edits persist cleanly to PostgreSQL.
 
