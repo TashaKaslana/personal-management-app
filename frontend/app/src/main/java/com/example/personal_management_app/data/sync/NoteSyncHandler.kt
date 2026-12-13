@@ -84,7 +84,16 @@ class NoteSyncHandler @Inject constructor(
                 if (local != null && (local.syncState != SyncState.SYNCED || id in dirtyQueueIds)) {
                     continue
                 }
-                val synced = dto.toEntity(userId, isConflictCopy = local?.isConflictCopy ?: false)
+                val preservedCrdtState = if (local != null && local.serverVersion == dto.version) {
+                    local.crdtState
+                } else {
+                    null
+                }
+                val synced = dto.toEntity(
+                    uid = userId,
+                    isConflictCopy = local?.isConflictCopy ?: false,
+                    crdtState = preservedCrdtState
+                )
                 noteDao.insertNote(synced)
                 upsertedNotes.add(synced)
             }
@@ -582,7 +591,11 @@ class NoteSyncHandler @Inject constructor(
 
     private fun NoteTextStyle.toDto() = NoteTextStyleDto(fontSize, bold, italic, underline)
 
-    private fun NoteDto.toEntity(uid: String, isConflictCopy: Boolean) = NoteEntity(
+    private fun NoteDto.toEntity(
+        uid: String,
+        isConflictCopy: Boolean,
+        crdtState: ByteArray? = null
+    ) = NoteEntity(
         id = requireNotNull(id) { "NoteDto missing id" },
         userId = uid,
         ownerId = createdBy ?: uid,
@@ -610,6 +623,7 @@ class NoteSyncHandler @Inject constructor(
         serverVersion = version,
         syncState = SyncState.SYNCED,
         updatedAtLocal = System.currentTimeMillis(),
-        isConflictCopy = isConflictCopy
+        isConflictCopy = isConflictCopy,
+        crdtState = crdtState
     )
 }

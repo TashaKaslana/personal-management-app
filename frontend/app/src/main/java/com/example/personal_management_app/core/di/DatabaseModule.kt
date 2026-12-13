@@ -3,6 +3,7 @@ package com.example.personal_management_app.core.di
 import android.content.Context
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.personal_management_app.data.local.AppDatabase
 import com.example.personal_management_app.data.local.dao.FeedbackDao
@@ -21,6 +22,12 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
 
+    val MIGRATION_6_7 = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE notes ADD COLUMN crdtState BLOB")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideAppDatabase(
@@ -33,6 +40,7 @@ object DatabaseModule {
         )
             .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
             .allowMainThreadQueries()
+            .addMigrations(MIGRATION_6_7)
             .fallbackToDestructiveMigration()
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {

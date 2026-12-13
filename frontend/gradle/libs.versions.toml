@@ -29,6 +29,7 @@ work = "2.10.1"
 [libraries]
 ably-pubsub-device = { module = "io.ably.pubsub:device", version.ref = "ablyPubsub" }
 automerge = { module = "org.automerge:automerge", version.ref = "automerge" }
+automerge-androidnative = { module = "org.automerge:androidnative", version.ref = "automerge" }
 androidx-compose-material-icons-extended = { module = "androidx.compose.material:material-icons-extended" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-hilt-navigation-compose = { module = "androidx.hilt:hilt-navigation-compose", version.ref = "hiltNavigationCompose" }

@@ -129,7 +129,8 @@ class NoteRepository @Inject constructor(
                     serverVersion = existing.serverVersion,
                     syncState = nextSyncState,
                     updatedAtLocal = now,
-                    isConflictCopy = existing.isConflictCopy
+                    isConflictCopy = existing.isConflictCopy,
+                    crdtState = note.crdtState ?: existing.crdtState
                 )
                 noteDao.insertNote(saved)
                 val baseSnapshotJson = if (existing.syncState == SyncState.SYNCED) {
@@ -184,7 +185,8 @@ class NoteRepository @Inject constructor(
                 serverVersion = existing?.serverVersion,
                 syncState = nextSyncState,
                 updatedAtLocal = now,
-                isConflictCopy = existing?.isConflictCopy ?: note.isConflictCopy
+                isConflictCopy = existing?.isConflictCopy ?: note.isConflictCopy,
+                crdtState = note.crdtState ?: existing?.crdtState
             )
             noteDao.insertNote(saved)
             val baseSnapshotJson = if (operation == SyncOperation.UPDATE && existing?.syncState == SyncState.SYNCED) {
