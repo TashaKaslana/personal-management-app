@@ -42,7 +42,6 @@ private class AblyLiveNoteSession(
 
     companion object {
         private const val TAG = "AblyLiveNoteSession"
-        const val EVENT_OP_SYNC = "op.sync"
         const val EVENT_NOTE_COMMITTED = "note.committed"
         const val EVENT_ACCESS_CHANGED = "access.changed"
         const val EVENT_CRDT_DELTA = "crdt.delta"
@@ -59,9 +58,6 @@ private class AblyLiveNoteSession(
 
     private val _activeCollaborators = MutableStateFlow<List<CollaboratorPresence>>(emptyList())
     override val activeCollaborators: StateFlow<List<CollaboratorPresence>> = _activeCollaborators.asStateFlow()
-
-    private val _remoteOps = MutableSharedFlow<LiveNoteOp>(extraBufferCapacity = 64)
-    override val remoteOps: SharedFlow<LiveNoteOp> = _remoteOps.asSharedFlow()
 
     private val _committedEvents = MutableSharedFlow<NoteCommittedPayload>(extraBufferCapacity = 32)
     override val committedEvents: SharedFlow<NoteCommittedPayload> = _committedEvents.asSharedFlow()
@@ -157,17 +153,6 @@ private class AblyLiveNoteSession(
                 val ch = realtime.channels.get("note:$noteId")
                 channel = ch
 
-                ch.subscribe(EVENT_OP_SYNC) { message ->
-                    val raw = message.data?.toString() ?: return@subscribe
-                    runCatching { json.decodeFromString<LiveNoteOp>(raw) }
-                        .onSuccess { op ->
-                            if (op.clientId != myPresence.userId) {
-                                _remoteOps.tryEmit(op)
-                            }
-                        }
-                        .onFailure { Log.w(TAG, "Failed to parse live op", it) }
-                }
-
                 ch.subscribe(EVENT_NOTE_COMMITTED) { message ->
                     val raw = message.data?.toString() ?: return@subscribe
                     runCatching { json.decodeFromString<NoteCommittedPayload>(raw) }
@@ -252,18 +237,6 @@ private class AblyLiveNoteSession(
             runCatching {
                 ch.presence.update(json.encodeToString(updated), null)
             }.onFailure { Log.d(TAG, "Presence update skipped: ${it.message}") }
-        }
-    }
-
-    override fun publishOp(op: LiveNoteOp) {
-        if (!canPublish) return
-        val ch = channel ?: return
-        if (_connectionState.value != LiveConnectionState.CONNECTED) return
-
-        scope.launch {
-            runCatching {
-                ch.publish(EVENT_OP_SYNC, json.encodeToString(op))
-            }.onFailure { Log.d(TAG, "Op publish failed: ${it.message}") }
         }
     }
 
