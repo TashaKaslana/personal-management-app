@@ -11,6 +11,7 @@ public enum UserError {
     USER_EMAIL_EXISTS("user.email_exists", "Email already exists"),
     USER_USERNAME_EXISTS("user.username_exists", "Username already exists"),
     USER_INVALID_CREDENTIALS("user.invalid_credentials", "Invalid credentials"),
+    USER_INVALID_FIREBASE_TOKEN("user.invalid_firebase_token", "Invalid or expired authentication token"),
     USER_PASSWORD_INCORRECT("user.password_incorrect", "Current password is incorrect");
 
     private final String code;

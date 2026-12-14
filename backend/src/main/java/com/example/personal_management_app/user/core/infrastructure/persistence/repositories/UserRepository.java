@@ -21,6 +21,16 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     @Query("SELECT u FROM User u WHERE u.email = :email AND u.deletedAt IS NULL")
     Optional<User> findByEmail(@Param("email") String email);
 
+    @Query("SELECT u FROM User u WHERE LOWER(u.email) = LOWER(:email)")
+    Optional<User> findByEmailIncludingDeleted(@Param("email") String email);
+
+    // Find by Firebase UID
+    @Query("SELECT u FROM User u WHERE u.firebaseUid = :firebaseUid AND u.deletedAt IS NULL")
+    Optional<User> findByFirebaseUid(@Param("firebaseUid") String firebaseUid);
+
+    @Query("SELECT u FROM User u WHERE u.firebaseUid = :firebaseUid")
+    Optional<User> findByFirebaseUidIncludingDeleted(@Param("firebaseUid") String firebaseUid);
+
     // Find by username
     @Query("SELECT u FROM User u WHERE u.username = :username AND u.deletedAt IS NULL")
     Optional<User> findByUsername(@Param("username") String username);
@@ -44,6 +54,9 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     // Check existence by username
     @Query("SELECT COUNT(u) > 0 FROM User u WHERE u.username = :username AND u.deletedAt IS NULL")
     boolean existsByUsername(@Param("username") String username);
+
+    @Query("SELECT COUNT(u) > 0 FROM User u WHERE u.username = :username")
+    boolean existsByUsernameIncludingDeleted(@Param("username") String username);
 
     // Bulk operations
     @Query("SELECT u FROM User u WHERE u.id IN :ids")

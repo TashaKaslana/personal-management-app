@@ -50,11 +50,13 @@ public class User extends BaseEntity {
     @Column(name = "email", nullable = false, length = Integer.MAX_VALUE)
     private String email;
 
-    @NotNull
-    @Column(name = "password_hash", nullable = false, length = Integer.MAX_VALUE)
+    @Column(name = "password_hash", length = Integer.MAX_VALUE)
     private String passwordHash;
 
-    @Column(name = "avatar_url")
+    @Column(name = "firebase_uid", length = 128)
+    private String firebaseUid;
+
+    @Column(name = "avatar_url", length = Integer.MAX_VALUE)
     private String avatarUrl;
 
     @JdbcTypeCode(SqlTypes.JSON)

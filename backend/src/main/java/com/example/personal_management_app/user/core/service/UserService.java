@@ -162,7 +162,8 @@ public class UserService {
         User user = userRepository.findById(id)
             .orElseThrow(() -> new UserNotFoundException(id.toString()));
 
-        if (!passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
+        if (user.getPasswordHash() == null
+                || !passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
             throw new IncorrectPasswordException();
         }
 

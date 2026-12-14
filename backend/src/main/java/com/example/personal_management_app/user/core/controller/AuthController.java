@@ -2,6 +2,7 @@ package com.example.personal_management_app.user.core.controller;
 
 import com.example.personal_management_app.core.responses.RestApiResponse;
 import com.example.personal_management_app.user.core.dtos.AuthResponse;
+import com.example.personal_management_app.user.core.dtos.FirebaseLoginRequest;
 import com.example.personal_management_app.user.core.dtos.LoginRequest;
 import com.example.personal_management_app.user.core.dtos.RegisterRequest;
 import com.example.personal_management_app.user.core.service.AuthService;
@@ -30,5 +31,12 @@ public class AuthController {
     public ResponseEntity<RestApiResponse<AuthResponse>> register(@Valid @RequestBody RegisterRequest request) {
         AuthResponse response = authService.register(request);
         return RestApiResponse.created(response, "Registration successful");
+    }
+
+    @PostMapping("/firebase")
+    public ResponseEntity<RestApiResponse<AuthResponse>> loginWithFirebase(
+            @Valid @RequestBody FirebaseLoginRequest request) {
+        AuthResponse response = authService.loginWithFirebase(request);
+        return RestApiResponse.success(response, "Login successful");
     }
 }
