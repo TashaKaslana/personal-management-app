@@ -1,6 +1,11 @@
 package com.example.personal_management_app.ui.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -17,14 +22,36 @@ import com.example.personal_management_app.ui.screen.reminder.ReminderScreen
 import com.example.personal_management_app.ui.screen.settings.SettingsScreen
 import com.example.personal_management_app.ui.screen.tag.TagScreen
 import com.example.personal_management_app.ui.screen.trash.TrashScreen
+import com.example.personal_management_app.viewmodel.AuthViewModel
+
+private val PUBLIC_AUTH_ROUTES = setOf(
+    "login_screen",
+    "register_screen",
+    "forgot_password_screen"
+)
 
 @Composable
-fun PersonalManagementApp() {
+fun PersonalManagementApp(
+    authViewModel: AuthViewModel = hiltViewModel()
+) {
     val navController = rememberNavController()
+    val startDestination = remember {
+        if (authViewModel.hasValidSession()) "home_screen" else "login_screen"
+    }
+    val session by authViewModel.getSession().collectAsStateWithLifecycle()
+
+    LaunchedEffect(session) {
+        val currentRoute = navController.currentBackStackEntry?.destination?.route
+        if (session == null && currentRoute != null && currentRoute !in PUBLIC_AUTH_ROUTES) {
+            navController.navigate("login_screen") {
+                popUpTo(0) { inclusive = true }
+            }
+        }
+    }
 
     NavHost(
         navController = navController,
-        startDestination = "login_screen"
+        startDestination = startDestination
     ) {
         composable("login_screen") {
             LoginScreen(navController = navController)

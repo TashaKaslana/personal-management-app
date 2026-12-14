@@ -12,7 +12,20 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
 @Singleton
 class BackendApi @Inject constructor(private val sessionManager: SessionManager) {
-    private val client = OkHttpClient()
+    private val client = OkHttpClient.Builder()
+        .addInterceptor { chain ->
+            val request = chain.request()
+            val sentAuth = request.header("Authorization")
+            val response = chain.proceed(request)
+            if (response.code == 401 && sentAuth != null && sentAuth.startsWith("Bearer ")) {
+                val sentToken = sentAuth.removePrefix("Bearer ")
+                if (sessionManager.sessionState.value?.token == sentToken) {
+                    sessionManager.clearSession()
+                }
+            }
+            response
+        }
+        .build()
 
     private val json = Json { ignoreUnknownKeys = true }
 
