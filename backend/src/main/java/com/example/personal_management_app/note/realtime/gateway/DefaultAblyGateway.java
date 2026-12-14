@@ -3,6 +3,9 @@ package com.example.personal_management_app.note.realtime.gateway;
 import com.example.personal_management_app.note.realtime.config.AblyProperties;
 import com.example.personal_management_app.note.realtime.dtos.AblyTokenRequestDto;
 import com.example.personal_management_app.note.realtime.exception.RealtimeUnavailableException;
+
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
 import io.ably.pubsub.http.Auth;
 import io.ably.pubsub.http.PubSubHttpClient;
 import io.ably.pubsub.server.PubSubServer;
@@ -12,10 +15,11 @@ import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 public class DefaultAblyGateway implements AblyGateway, AutoCloseable {
-
     private final PubSubHttpClient httpClient;
+    private final ObjectMapper objectMapper;
 
-    public DefaultAblyGateway(AblyProperties properties) {
+    public DefaultAblyGateway(AblyProperties properties, ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
         if (properties.isEnabled()) {
             try {
                 ClientOptions options = new ClientOptions(properties.getApiKey());
@@ -67,7 +71,14 @@ public class DefaultAblyGateway implements AblyGateway, AutoCloseable {
             return;
         }
         try {
-            httpClient.channels.get(channelName).publish(eventName, payload);
+            String jsonPayload = (payload instanceof String str)
+                    ? str
+                    : objectMapper.writeValueAsString(payload);
+
+            httpClient.channels.get(channelName).publish(eventName, jsonPayload);
+
+        } catch (JacksonException ex) {
+            log.error("Failed to serialize Ably payload for event={} channel={}", eventName, channelName, ex);
         } catch (AblyException ex) {
             log.warn("Failed to publish Ably event={} to channel={}: {}", eventName, channelName, ex.getMessage());
         }
