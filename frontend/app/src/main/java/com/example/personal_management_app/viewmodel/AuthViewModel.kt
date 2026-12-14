@@ -28,6 +28,10 @@ class AuthViewModel @Inject constructor(
         return sessionManager.sessionState
     }
 
+    fun hasValidSession(): Boolean {
+        return sessionManager.hasValidSession()
+    }
+
     suspend fun login(email: String, password: String): String? {
         if (email.isBlank() || password.isBlank()) {
             return "Vui lòng nhập đầy đủ email và mật khẩu!"
