@@ -46,6 +46,13 @@ public class UserSpecificExceptionHandler {
         return RestApiResponse.unauthorized(HttpRequestUtils.getRequestPath(request), ex.getMessage());
     }
 
+    @ExceptionHandler(InvalidFirebaseTokenException.class)
+    public ResponseEntity<RestApiResponse<Void>> handleInvalidFirebaseTokenException(InvalidFirebaseTokenException ex,
+                                                                                     WebRequest request) {
+        log.debug("Invalid Firebase Token: {}", ex.getMessage());
+        return RestApiResponse.unauthorized(HttpRequestUtils.getRequestPath(request), ex.getMessage());
+    }
+
     @ExceptionHandler(IncorrectPasswordException.class)
     public ResponseEntity<RestApiResponse<Void>> handleIncorrectPasswordException(IncorrectPasswordException ex,
                                                                                 WebRequest request) {
