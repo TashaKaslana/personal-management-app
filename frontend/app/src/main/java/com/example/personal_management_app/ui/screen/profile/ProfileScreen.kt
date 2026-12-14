@@ -249,7 +249,7 @@ fun ProfileScreen(
                     }
                 },
                 onLogoutClick = {
-                    viewModel.logout()
+                    viewModel.logout(context)
                     navController.navigate("login_screen") {
                         popUpTo(0) { inclusive = true }
                     }
