@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.personal_management_app.core.auth.GoogleSignInHelper
 import com.example.personal_management_app.core.service.SessionManager
 import com.example.personal_management_app.data.entities.ProfileEntity
 import com.example.personal_management_app.data.repositories.UserRepository
@@ -16,12 +17,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
     private val sessionManager: SessionManager,
-    private val userRepository: UserRepository
+    private val userRepository: UserRepository,
+    private val googleSignInHelper: GoogleSignInHelper
 ) : ViewModel() {
 
     val currentUserId: String?
@@ -94,7 +97,13 @@ class ProfileViewModel @Inject constructor(
         return null
     }
 
-    fun logout() {
+    fun logout(context: Context? = null) {
         sessionManager.clearSession()
+        if (context != null) {
+            val appContext = context.applicationContext
+            viewModelScope.launch {
+                googleSignInHelper.signOut(appContext)
+            }
+        }
     }
 }
