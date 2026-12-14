@@ -10,4 +10,5 @@ sealed interface AuthResult {
 
     data object WrongCredentials : AuthResult
     data object EmailTaken : AuthResult
+    data class SocialAuthFailed(val message: String? = null) : AuthResult
 }

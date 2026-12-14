@@ -7,7 +7,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.example.personal_management_app.data.entities.NoteEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.Normalizer
 import java.util.UUID
 
@@ -58,6 +62,59 @@ fun copyUriToAvatarStorage(context: Context, source: Uri, userId: String): Strin
             target.outputStream().use { output -> input.copyTo(output) }
         } ?: error("Cannot open picked avatar image")
         target.absolutePath
+    }.getOrNull()
+}
+
+/**
+ * Returns true if the given path/URI points to a remote HTTP(S) resource.
+ */
+fun isRemoteUrl(pathOrUri: String?): Boolean {
+    if (pathOrUri.isNullOrBlank()) return false
+    return pathOrUri.startsWith("https://", ignoreCase = true) ||
+        pathOrUri.startsWith("http://", ignoreCase = true)
+}
+
+/**
+ * Downloads a remote avatar image (e.g., from Google profile) into app internal storage
+ * so it can be rendered offline by [loadAvatarBitmap].
+ */
+suspend fun downloadAvatarToStorage(
+    context: Context,
+    remoteUrl: String,
+    userId: String
+): String? = withContext(Dispatchers.IO) {
+    if (!isRemoteUrl(remoteUrl)) return@withContext null
+    runCatching {
+        val connection = (URL(remoteUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5_000
+            readTimeout = 5_000
+            instanceFollowRedirects = true
+        }
+        try {
+            if (connection.responseCode !in 200..299) {
+                return@runCatching null
+            }
+            val contentType = connection.contentType.orEmpty()
+            val extension = when {
+                contentType.contains("png", ignoreCase = true) -> "png"
+                contentType.contains("webp", ignoreCase = true) -> "webp"
+                else -> "jpg"
+            }
+            val dir = File(context.filesDir, "avatars").apply { mkdirs() }
+            dir.listFiles()?.filter { it.name.startsWith("avatar_${userId}_") }?.forEach {
+                it.delete()
+            }
+            val target = File(dir, "avatar_${userId}_${UUID.randomUUID()}.$extension")
+            connection.inputStream.use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (target.length() > 0L) target.absolutePath else {
+                target.delete()
+                null
+            }
+        } finally {
+            connection.disconnect()
+        }
     }.getOrNull()
 }
 

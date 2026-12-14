@@ -9,6 +9,10 @@ plugins {
     id("com.google.dagger.hilt.android")
 }
 
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 android {
     namespace = "com.example.personal_management_app"
     compileSdk {
@@ -31,6 +35,15 @@ android {
             "BACKEND_URL must be an HTTP or HTTPS base URL"
         }
         buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
+        val envGoogleClientId = providers.fileContents(rootProject.layout.projectDirectory.file(".env")).asText.map { contents ->
+            contents.lineSequence().map { it.trim() }
+                .firstOrNull { it.startsWith("GOOGLE_WEB_CLIENT_ID=") }
+                ?.substringAfter('=')?.trim()?.removeSurrounding("\"")?.removeSurrounding("'")
+                ?: ""
+        }
+        val googleWebClientId = providers.gradleProperty("googleWebClientId")
+            .orElse(envGoogleClientId).orElse("").get()
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
         minSdk = 26
         targetSdk = 37
         versionCode = 1
@@ -62,6 +75,11 @@ dependencies {
     implementation(libs.retrofit)
     implementation(libs.converter.kotlinx.serialization.v2110)
     implementation(libs.okhttp)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.googleid)
     implementation(libs.ably.pubsub.device)
     implementation(libs.automerge)
     implementation(libs.automerge.androidnative)

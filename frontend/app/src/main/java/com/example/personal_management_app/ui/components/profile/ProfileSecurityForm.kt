@@ -27,6 +27,7 @@ import com.example.personal_management_app.ui.theme.Loginblue
 
 @Composable
 fun ProfileSecurityForm(
+    hasPassword: Boolean = true,
     currentPassword: String,
     onCurrentPasswordChange: (String) -> Unit,
     newPassword: String,
@@ -67,32 +68,40 @@ fun ProfileSecurityForm(
                 )
             }
 
-            OutlinedTextField(
-                value = currentPassword,
-                onValueChange = onCurrentPasswordChange,
-                label = { Text("Mật khẩu hiện tại") },
-                visualTransformation = PasswordVisualTransformation(),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (!hasPassword) {
+                Text(
+                    text = "Tài khoản này đang đăng nhập bằng Google và chưa thiết lập mật khẩu cục bộ.",
+                    fontSize = 13.sp,
+                    color = Color(0xFF5F6368)
+                )
+            } else {
+                OutlinedTextField(
+                    value = currentPassword,
+                    onValueChange = onCurrentPasswordChange,
+                    label = { Text("Mật khẩu hiện tại") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
 
-            OutlinedTextField(
-                value = newPassword,
-                onValueChange = onNewPasswordChange,
-                label = { Text("Mật khẩu mới") },
-                visualTransformation = PasswordVisualTransformation(),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
+                OutlinedTextField(
+                    value = newPassword,
+                    onValueChange = onNewPasswordChange,
+                    label = { Text("Mật khẩu mới") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
 
-            OutlinedTextField(
-                value = confirmPassword,
-                onValueChange = onConfirmPasswordChange,
-                label = { Text("Xác nhận mật khẩu mới") },
-                visualTransformation = PasswordVisualTransformation(),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
+                OutlinedTextField(
+                    value = confirmPassword,
+                    onValueChange = onConfirmPasswordChange,
+                    label = { Text("Xác nhận mật khẩu mới") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }

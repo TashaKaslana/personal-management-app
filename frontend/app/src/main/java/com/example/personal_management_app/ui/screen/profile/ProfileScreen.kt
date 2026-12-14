@@ -201,6 +201,7 @@ fun ProfileScreen(
             )
 
             ProfileSecurityForm(
+                hasPassword = currentProfile.hasPassword,
                 currentPassword = currentPasswordInput,
                 onCurrentPasswordChange = { currentPasswordInput = it },
                 newPassword = newPasswordInput,
@@ -249,7 +250,7 @@ fun ProfileScreen(
                     }
                 },
                 onLogoutClick = {
-                    viewModel.logout()
+                    viewModel.logout(context)
                     navController.navigate("login_screen") {
                         popUpTo(0) { inclusive = true }
                     }

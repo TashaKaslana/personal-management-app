@@ -64,6 +64,11 @@ data class LoginRequest(
 )
 
 @Serializable
+data class FirebaseLoginRequest(
+    val idToken: String,
+)
+
+@Serializable
 data class NoteDto(
     val id: String? = null,
     val version: Long? = null,
@@ -234,6 +239,7 @@ data class UserDto(
     val username: String? = null,
     val email: String? = null,
     val avatarUrl: String? = null,
+    val hasPassword: Boolean = true,
     val role: RoleDto? = null,
     val createdAt: String? = null,
     val updatedAt: String? = null,

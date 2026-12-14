@@ -28,6 +28,12 @@ object DatabaseModule {
         }
     }
 
+    val MIGRATION_7_8 = object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE users ADD COLUMN hasPassword INTEGER NOT NULL DEFAULT 1")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideAppDatabase(
@@ -40,7 +46,7 @@ object DatabaseModule {
         )
             .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
             .allowMainThreadQueries()
-            .addMigrations(MIGRATION_6_7)
+            .addMigrations(MIGRATION_6_7, MIGRATION_7_8)
             .fallbackToDestructiveMigration()
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
@@ -48,8 +54,8 @@ object DatabaseModule {
                     val now = System.currentTimeMillis()
                     // Seed initial default test user
                     db.execSQL("""
-                        INSERT OR IGNORE INTO users (id, email, password, name, username, avatar, role, createdAt, updatedAt, deletedAt, syncState)
-                        VALUES ('user_01', 'abc@gmail.com', 'password123', 'Nguyễn Minh Đức', 'BiOwO', NULL, 'Student / Developer', $now, $now, NULL, 'SYNCED')
+                        INSERT OR IGNORE INTO users (id, email, password, name, username, avatar, hasPassword, role, createdAt, updatedAt, deletedAt, syncState)
+                        VALUES ('user_01', 'abc@gmail.com', 'password123', 'Nguyễn Minh Đức', 'BiOwO', NULL, 1, 'Student / Developer', $now, $now, NULL, 'SYNCED')
                     """)
                     // Seed initial default tags for user_01
                     db.execSQL("""
