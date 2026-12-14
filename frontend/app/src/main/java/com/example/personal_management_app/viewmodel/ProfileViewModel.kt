@@ -78,6 +78,10 @@ class ProfileViewModel @Inject constructor(
         }
 
         if (newPassword.isNotEmpty() || confirmPassword.isNotEmpty()) {
+            val profile = userRepository.getProfile(userId)
+            if (profile != null && !profile.hasPassword) {
+                return "Tài khoản đăng nhập bằng Google không hỗ trợ đổi mật khẩu!"
+            }
             if (currentPassword.isBlank()) {
                 return "Vui lòng nhập mật khẩu hiện tại!"
             }

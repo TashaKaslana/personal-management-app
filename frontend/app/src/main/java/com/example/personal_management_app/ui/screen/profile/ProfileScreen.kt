@@ -201,6 +201,7 @@ fun ProfileScreen(
             )
 
             ProfileSecurityForm(
+                hasPassword = currentProfile.hasPassword,
                 currentPassword = currentPasswordInput,
                 onCurrentPasswordChange = { currentPasswordInput = it },
                 newPassword = newPasswordInput,
