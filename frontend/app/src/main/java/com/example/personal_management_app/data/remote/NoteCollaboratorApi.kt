@@ -7,7 +7,7 @@ interface NoteCollaboratorApi {
     @GET("notes/{id}/collaborators")
     suspend fun collaborators(
         @Path("id") id: String,
-    ): Response<ApiResponse<Map<String, String>>>
+    ): Response<ApiResponse<List<CollaboratorDto>>>
 
     @PUT("notes/{id}/collaborators/{userId}")
     suspend fun setCollaborator(

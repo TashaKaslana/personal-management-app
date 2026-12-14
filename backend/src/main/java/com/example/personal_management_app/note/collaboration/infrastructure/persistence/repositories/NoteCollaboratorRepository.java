@@ -9,4 +9,8 @@ import java.util.UUID;
 
 public interface NoteCollaboratorRepository extends JpaRepository<NoteCollaborator, NoteCollaboratorId> {
     List<NoteCollaborator> findByIdNoteId(UUID noteId);
+
+    List<NoteCollaborator> findByIdNoteIdIn(List<UUID> noteIds);
+
+    long countByIdNoteId(UUID noteId);
 }

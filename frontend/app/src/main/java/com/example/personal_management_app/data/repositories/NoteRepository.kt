@@ -62,6 +62,9 @@ class NoteRepository @Inject constructor(
         val now = System.currentTimeMillis()
         val entity = note.copy(
             userId = uid,
+            ownerId = uid,
+            accessRole = "OWNER",
+            collaboratorCount = 0,
             serverVersion = null,
             syncState = SyncState.PENDING_CREATE,
             updatedAtLocal = now
@@ -92,6 +95,9 @@ class NoteRepository @Inject constructor(
             if (isNew || existing == null) {
                 saved = note.copy(
                     userId = uid,
+                    ownerId = uid,
+                    accessRole = "OWNER",
+                    collaboratorCount = 0,
                     serverVersion = null,
                     syncState = SyncState.PENDING_CREATE,
                     updatedAtLocal = now
@@ -114,6 +120,9 @@ class NoteRepository @Inject constructor(
                 }
                 saved = note.copy(
                     userId = uid,
+                    ownerId = existing.ownerId.ifBlank { uid },
+                    accessRole = existing.accessRole,
+                    collaboratorCount = existing.collaboratorCount,
                     serverVersion = existing.serverVersion,
                     syncState = nextSyncState,
                     updatedAtLocal = now,
@@ -154,6 +163,9 @@ class NoteRepository @Inject constructor(
             }
             saved = note.copy(
                 userId = uid,
+                ownerId = existing?.ownerId?.ifBlank { uid } ?: uid,
+                accessRole = existing?.accessRole ?: note.accessRole,
+                collaboratorCount = existing?.collaboratorCount ?: note.collaboratorCount,
                 serverVersion = existing?.serverVersion,
                 syncState = nextSyncState,
                 updatedAtLocal = now,

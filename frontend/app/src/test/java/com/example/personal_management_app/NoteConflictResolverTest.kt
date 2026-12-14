@@ -34,9 +34,9 @@ class NoteConflictResolverTest {
     )
 
     @Test
-    fun hasSameContent_ignoresMetadataAndTagOrder() {
+    fun hasSameContent_ignoresMetadataAndPerUserTags() {
         val local = sampleNote(tags = listOf("Work", "Q3"), isPinned = false, serverVersion = 2L)
-        val remote = sampleNote(tags = listOf("Q3", "Work"), isPinned = true, serverVersion = 3L)
+        val remote = sampleNote(tags = listOf("Personal"), isPinned = true, serverVersion = 3L)
 
         assertTrue(NoteConflictResolver.hasSameContent(local, remote))
     }

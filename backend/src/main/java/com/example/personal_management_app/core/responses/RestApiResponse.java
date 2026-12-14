@@ -197,6 +197,16 @@ public class RestApiResponse<T> {
         return buildErrorResponse(details, HttpStatus.CONFLICT);
     }
 
+    public static ResponseEntity<RestApiResponse<Void>> serviceUnavailable(String path, String message) {
+        ApiErrorResponse details = new ApiErrorResponse(
+                HttpStatus.SERVICE_UNAVAILABLE.value(),
+                message,
+                path,
+                HttpStatus.SERVICE_UNAVAILABLE.getReasonPhrase()
+        );
+        return buildErrorResponse(details, HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
     public static ResponseEntity<RestApiResponse<Void>> forbidden(String path, String message) {
         ApiErrorResponse details = new ApiErrorResponse(
                 HttpStatus.FORBIDDEN.value(),

@@ -74,7 +74,7 @@ public interface NoteRepository extends JpaRepository<Note, UUID> {
             WHERE""" + VISIBLE + """
               AND s.deletedAt IS NULL
               AND (LOWER(s.searchText) LIKE LOWER(CONCAT('%', :query, '%'))
-                OR LOWER(t.name) LIKE LOWER(CONCAT('%', :query, '%')))
+                OR (t.ownerId = :actor AND LOWER(t.name) LIKE LOWER(CONCAT('%', :query, '%'))))
             ORDER BY s.pinned DESC, s.updatedAt DESC
             """)
     List<Note> searchActive(@Param("actor") UUID actor, @Param("query") String query);

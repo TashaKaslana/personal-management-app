@@ -82,6 +82,17 @@ data class NoteDto(
     val updatedAt: String? = null,
     val createdBy: String? = null,
     val updatedBy: String? = null,
+    val accessRole: String? = null,
+    val collaboratorCount: Int? = null,
+)
+
+@Serializable
+data class CollaboratorDto(
+    val userId: String,
+    val username: String? = null,
+    val name: String? = null,
+    val email: String? = null,
+    val role: String,
 )
 
 @Serializable

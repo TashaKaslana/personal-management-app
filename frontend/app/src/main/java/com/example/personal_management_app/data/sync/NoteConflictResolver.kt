@@ -20,8 +20,7 @@ object NoteConflictResolver {
             local.content == remote.content &&
             local.titleStyle == remote.titleStyle &&
             local.contentStyle == remote.contentStyle &&
-            local.backgroundColor == remote.backgroundColor &&
-            local.tags.toSet() == remote.tags.toSet()
+            local.backgroundColor == remote.backgroundColor
     }
 
     /**
@@ -43,6 +42,9 @@ object NoteConflictResolver {
         return local.copy(
             id = newId,
             userId = userId,
+            ownerId = userId,
+            accessRole = "OWNER",
+            collaboratorCount = 0,
             title = copyTitle,
             deletedAt = null,
             serverVersion = null,
@@ -65,6 +67,9 @@ object NoteConflictResolver {
         return local.copy(
             id = newId,
             userId = userId,
+            ownerId = userId,
+            accessRole = "OWNER",
+            collaboratorCount = 0,
             deletedAt = null,
             serverVersion = null,
             syncState = SyncState.PENDING_CREATE,

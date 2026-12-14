@@ -4,6 +4,8 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
 import com.example.personal_management_app.note.collaboration.enums.CollaboratorRole;
+import com.example.personal_management_app.note.collaboration.enums.NoteAccessRole;
+import com.example.personal_management_app.note.collaboration.infrastructure.persistence.entities.NoteCollaborator;
 import com.example.personal_management_app.note.core.dtos.UpdateNoteRequest;
 import com.example.personal_management_app.note.collaboration.service.NoteMembershipService;
 import com.example.personal_management_app.note.core.exception.StaleNoteVersionException;
@@ -15,18 +17,26 @@ import com.example.personal_management_app.note.reminder.enums.ReminderRepeat;
 import com.example.personal_management_app.note.core.exception.NoteNotFoundException;
 import com.example.personal_management_app.note.core.infrastructure.mapstruct.NoteMapper;
 import com.example.personal_management_app.note.core.infrastructure.persistence.entities.Note;
+import com.example.personal_management_app.note.core.infrastructure.persistence.entities.NoteTextStyle;
 import com.example.personal_management_app.note.core.infrastructure.persistence.repositories.NoteRepository;
+import com.example.personal_management_app.note.realtime.events.NoteCommittedEvent;
 import com.example.personal_management_app.note.tag.infrastructure.mapstruct.TagMapper;
 import com.example.personal_management_app.note.tag.infrastructure.persistence.entities.Tag;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.OffsetDateTime;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import org.springframework.transaction.annotation.Propagation;
 import java.util.UUID;
 
@@ -50,6 +60,7 @@ public class NoteService {
     private final NoteSearchTextExtractor noteSearchTextExtractor;
     private final NoteMapper noteMapper;
     private final TagMapper tagMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     /**
      * Create a new note using DTO. If {@code request.id} is supplied and a note with that ID
@@ -225,11 +236,12 @@ public class NoteService {
         }
         note.setSearchText(noteSearchTextExtractor.extract(request.getTitle(), request.getContent()));
 
-        if (owner && request.getTagIds() != null) {
+        if (request.getTagIds() != null) {
             noteTagService.replaceTags(id, request.getTagIds());
         }
 
         Note savedNote = noteRepository.saveAndFlush(note);
+        publishCommitted(savedNote);
         return toDtoWithTags(savedNote);
     }
 
@@ -244,7 +256,8 @@ public class NoteService {
         note.setDeletedAt(OffsetDateTime.now());
         note.setPinned(false);
         note.setArchivedAt(null);
-        noteRepository.save(note);
+        Note savedNote = noteRepository.saveAndFlush(note);
+        publishCommitted(savedNote);
     }
 
     /**
@@ -265,6 +278,7 @@ public class NoteService {
 
         note.setDeletedAt(null);
         Note savedNote = noteRepository.saveAndFlush(note);
+        publishCommitted(savedNote);
         return toDtoWithTags(savedNote);
     }
 
@@ -334,6 +348,7 @@ public class NoteService {
 
         note.setPinned(pinned);
         Note savedNote = noteRepository.saveAndFlush(note);
+        publishCommitted(savedNote);
 
         return toDtoWithTags(savedNote);
     }
@@ -357,6 +372,7 @@ public class NoteService {
 
         note.setArchivedAt(archived ? OffsetDateTime.now() : null);
         Note savedNote = noteRepository.saveAndFlush(note);
+        publishCommitted(savedNote);
 
         return toDtoWithTags(savedNote);
     }
@@ -381,6 +397,7 @@ public class NoteService {
         note.setReminderAt(at);
         note.setReminderRepeat(at != null ? (repeat != null ? repeat : ReminderRepeat.ONCE) : null);
         Note savedNote = noteRepository.saveAndFlush(note);
+        publishCommitted(savedNote);
 
         return toDtoWithTags(savedNote);
     }
@@ -405,6 +422,7 @@ public class NoteService {
         note.setReminderAt(null);
         note.setReminderRepeat(null);
         Note savedNote = noteRepository.saveAndFlush(note);
+        publishCommitted(savedNote);
 
         return toDtoWithTags(savedNote);
     }
@@ -444,6 +462,31 @@ public class NoteService {
         requireOwner(getNoteEntity(noteId));
     }
 
+    public void requireVisible(UUID noteId) {
+        Note note = getNoteEntity(noteId);
+        if (!visible(note)) {
+            throw new NoteNotFoundException(noteId.toString());
+        }
+    }
+
+    /**
+     * Resolve the caller's role for an active (non-trashed) note.
+     * Throws {@link NoteNotFoundException} if the note is invisible or in trash.
+     */
+    public NoteAccessRole resolveActiveAccessRole(UUID noteId) {
+        Note note = getNoteEntity(noteId);
+        if (note.getDeletedAt() != null || !visible(note)) {
+            throw new NoteNotFoundException(noteId.toString());
+        }
+        UUID actor = getActorOrThrow();
+        if (actor.equals(note.getCreatedBy())) {
+            return NoteAccessRole.OWNER;
+        }
+        CollaboratorRole memberRole = memberships.findRole(noteId, actor)
+                .orElseThrow(() -> new NoteNotFoundException(noteId.toString()));
+        return memberRole == CollaboratorRole.EDITOR ? NoteAccessRole.EDITOR : NoteAccessRole.VIEWER;
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     public UUID lockOwnedNoteForSharing(UUID noteId) {
         Note note = getNoteEntity(noteId);
@@ -453,10 +496,12 @@ public class NoteService {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void advanceSharingVersion(UUID noteId) {
+    public long advanceSharingVersion(UUID noteId) {
         Note note = getNoteEntity(noteId);
         requireOwner(note);
         entityManager.lock(note, LockModeType.PESSIMISTIC_FORCE_INCREMENT);
+        entityManager.flush();
+        return note.getVersion();
     }
 
     private void requireOwner(Note note) {
@@ -520,8 +565,12 @@ public class NoteService {
     }
 
     private NoteDto toDtoWithTags(Note note) {
+        UUID actor = getActorOrThrow();
         List<Tag> tags = noteTagService.findTagsByNote(note.getId());
-        return noteMapper.toDto(note, tagMapper.toDtoList(tags));
+        NoteDto dto = noteMapper.toDto(note, tagMapper.toDtoList(tags));
+        dto.setAccessRole(resolveAccessRole(note, actor, memberships.findRole(note.getId(), actor).orElse(null)));
+        dto.setCollaboratorCount((int) memberships.countByNoteId(note.getId()));
+        return dto;
     }
 
     private List<NoteDto> toDtoListWithTags(List<Note> notes) {
@@ -529,12 +578,70 @@ public class NoteService {
             return List.of();
         }
 
-        Map<UUID, List<Tag>> tagsByNoteId = noteTagService.findTagsByNoteIds(
-            notes.stream().map(Note::getId).toList()
-        );
+        UUID actor = getActorOrThrow();
+        List<UUID> noteIds = notes.stream().map(Note::getId).toList();
+        Map<UUID, List<Tag>> tagsByNoteId = noteTagService.findTagsByNoteIds(noteIds);
+        List<NoteCollaborator> allMembers = memberships.findByNoteIds(noteIds);
+        Map<UUID, Long> countByNoteId = allMembers.stream()
+            .collect(Collectors.groupingBy(m -> m.getId().noteId(), Collectors.counting()));
+        Map<UUID, CollaboratorRole> myRoleByNoteId = allMembers.stream()
+            .filter(m -> actor.equals(m.getId().userId()))
+            .collect(Collectors.toMap(m -> m.getId().noteId(), NoteCollaborator::getRole, (a, b) -> a));
 
         return notes.stream()
-            .map(note -> noteMapper.toDto(note, tagMapper.toDtoList(tagsByNoteId.getOrDefault(note.getId(), List.of()))))
+            .map(note -> {
+                NoteDto dto = noteMapper.toDto(note, tagMapper.toDtoList(tagsByNoteId.getOrDefault(note.getId(), List.of())));
+                dto.setAccessRole(resolveAccessRole(note, actor, myRoleByNoteId.get(note.getId())));
+                dto.setCollaboratorCount(countByNoteId.getOrDefault(note.getId(), 0L).intValue());
+                return dto;
+            })
             .toList();
+    }
+
+    private NoteAccessRole resolveAccessRole(Note note, UUID actor, CollaboratorRole memberRole) {
+        if (actor.equals(note.getCreatedBy())) {
+            return NoteAccessRole.OWNER;
+        }
+        if (memberRole == CollaboratorRole.EDITOR) {
+            return NoteAccessRole.EDITOR;
+        }
+        return NoteAccessRole.VIEWER;
+    }
+
+    private void publishCommitted(Note savedNote) {
+        if (eventPublisher == null || savedNote.getId() == null) {
+            return;
+        }
+        eventPublisher.publishEvent(new NoteCommittedEvent(
+                savedNote.getId(),
+                savedNote.getVersion(),
+                getActorOrThrow(),
+                savedNote.getUpdatedAt() != null ? savedNote.getUpdatedAt() : OffsetDateTime.now(),
+                computeContentHash(savedNote)
+        ));
+    }
+
+    private String computeContentHash(Note note) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            String material = String.join("|",
+                    String.valueOf(note.getTitle()),
+                    String.valueOf(note.getContent()),
+                    String.valueOf(note.getBackgroundColor()),
+                    styleKey(note.getTitleStyle()),
+                    styleKey(note.getContentStyle())
+            );
+            byte[] hash = digest.digest(material.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
+    }
+
+    private String styleKey(NoteTextStyle style) {
+        if (style == null) {
+            return "";
+        }
+        return style.getFontSize() + ":" + style.isBold() + ":" + style.isItalic() + ":" + style.isUnderline();
     }
 }

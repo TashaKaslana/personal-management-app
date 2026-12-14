@@ -9,6 +9,9 @@ import com.example.personal_management_app.dtos.NoteTextStyle
 data class NoteEntity(
     @PrimaryKey val id: String,
     val userId: String = "",
+    val ownerId: String = "",
+    val accessRole: String = "OWNER",
+    val collaboratorCount: Int = 0,
     val title: String,
     val titleStyle: NoteTextStyle,
     val content: String,
