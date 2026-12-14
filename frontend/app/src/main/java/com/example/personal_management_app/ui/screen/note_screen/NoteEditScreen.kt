@@ -3,8 +3,10 @@ package com.example.personal_management_app.ui.screen.note_screen
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -14,7 +16,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import com.example.personal_management_app.data.realtime.LiveConnectionState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.DeleteForever
@@ -74,12 +81,25 @@ fun NoteEditScreen(
     val context = LocalContext.current
     val note = viewModel.note
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val liveConnectionState by viewModel.liveConnectionState.collectAsStateWithLifecycle()
+    val activeCollaborators by viewModel.activeCollaborators.collectAsStateWithLifecycle()
+    val liveAccessNotice = viewModel.liveAccessNotice
     val readOnly = note?.archivedAt != null || note?.deletedAt != null || note?.isViewer == true
     val tags by tagViewModel.tags.collectAsStateWithLifecycle()
     val tagColors = remember(tags) { tags.associate { it.name to it.color } }
     var showReminderDialog by remember { mutableStateOf(false) }
     var showDeleteForeverDialog by remember { mutableStateOf(false) }
     var showCollaboratorSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(liveAccessNotice) {
+        if (!liveAccessNotice.isNullOrBlank()) {
+            Toast.makeText(context, liveAccessNotice, Toast.LENGTH_LONG).show()
+            viewModel.consumeLiveAccessNotice()
+            if (liveConnectionState == LiveConnectionState.REVOKED) {
+                navController.popBackStack()
+            }
+        }
+    }
 
     if (note == null) {
         ShowToastMessage(message = "Ghi chú không có sẵn, vui lòng thử lại")
@@ -155,6 +175,57 @@ fun NoteEditScreen(
                         }
                     } else null
                 )
+
+                if (activeCollaborators.isNotEmpty() || (note.isShared && liveConnectionState == LiveConnectionState.OFFLINE)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        activeCollaborators.take(4).forEach { member ->
+                            val initial = member.displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = initial,
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Text(
+                                        text = if (member.isTyping) "${member.displayName} đang nhập..." else member.displayName,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
+                        if (note.isShared && liveConnectionState == LiveConnectionState.OFFLINE) {
+                            Text(
+                                text = "Ngoại tuyến — lưu cục bộ",
+                                fontSize = 11.sp,
+                                color = contentColor.copy(alpha = 0.7f)
+                            )
+                        }
+                    }
+                }
 
                 if (readOnly) {
                     if (note.deletedAt != null) {

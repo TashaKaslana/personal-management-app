@@ -50,8 +50,9 @@ class NoteCollaborationIT {
         UUID member = UUID.randomUUID();
         jdbc.update("""
                 insert into users (id, created_at, updated_at, name, username, email, password_hash)
-                values (?, now(), now(), 'Member', ?, ?, 'unused')
-                """, member, member.toString(), member + "@example.org");
+                values (?, now(), now(), 'Owner', ?, ?, 'unused'),
+                       (?, now(), now(), 'Member', ?, ?, 'unused')
+                """, owner, owner.toString(), owner + "@example.org", member, member.toString(), member + "@example.org");
         signIn(owner);
         CreateNoteRequest create = new CreateNoteRequest();
         create.setTitle("Draft");
