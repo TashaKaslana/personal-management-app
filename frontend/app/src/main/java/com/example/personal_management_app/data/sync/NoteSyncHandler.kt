@@ -1,6 +1,5 @@
 package com.example.personal_management_app.data.sync
 
-import com.example.personal_management_app.data.crdt.CrdtFeatureFlags
 import com.example.personal_management_app.data.crdt.NoteCrdtDocument
 import com.example.personal_management_app.data.entities.NoteEntity
 import com.example.personal_management_app.data.entities.NoteReminder
@@ -11,9 +10,6 @@ import com.example.personal_management_app.data.local.sync.SyncOperation
 import com.example.personal_management_app.data.local.sync.SyncQueueCoalescer
 import com.example.personal_management_app.data.local.sync.SyncQueueEntity
 import com.example.personal_management_app.data.local.sync.SyncState
-import com.example.personal_management_app.data.realtime.LiveNoteConflictEngine
-import com.example.personal_management_app.data.realtime.NoteSnapshot
-import com.example.personal_management_app.data.realtime.ThreeWayMergeResult
 import com.example.personal_management_app.data.remote.ApiResponse
 import com.example.personal_management_app.data.remote.BackendApi
 import com.example.personal_management_app.data.remote.CreateNoteRequest
@@ -24,7 +20,6 @@ import com.example.personal_management_app.data.remote.SetArchiveStatusRequest
 import com.example.personal_management_app.data.remote.SetNoteTagsRequest
 import com.example.personal_management_app.data.remote.SetPinStatusRequest
 import com.example.personal_management_app.data.remote.SetReminderRequest
-import com.example.personal_management_app.data.remote.UpdateNoteRequest
 import com.example.personal_management_app.data.repositories.checkSuccess
 import com.example.personal_management_app.data.repositories.payload
 import com.example.personal_management_app.dtos.NoteTextStyle
@@ -191,39 +186,7 @@ class NoteSyncHandler @Inject constructor(
             return pushCreate(userId, task)
         }
 
-        if (CrdtFeatureFlags.useCrdtCollab) {
-            return pushCrdtUpdate(userId, local)
-        }
-
-        val versionToSend = local.serverVersion
-        val response = sendUpdateRequest(userId, local, versionToSend)
-
-        return when {
-            response.isSuccessful -> {
-                val synced = response.payload().toEntity(userId, isConflictCopy = false)
-                noteDao.insertNote(synced)
-                scheduler.apply(synced)
-                SyncTaskResult.Success
-            }
-
-            response.code() == 409 -> handleVersionConflict(userId, task, local)
-            response.code() == 404 -> rescueNoteAsCopy(
-                userId = userId,
-                local = local,
-                eventFactory = { originalId, copyId, title ->
-                    SyncEvent.NoteRestoredAsCopy(originalId, copyId, title)
-                }
-            )
-            response.code() == 403 -> rescueNoteAsCopy(
-                userId = userId,
-                local = local,
-                eventFactory = { originalId, copyId, title ->
-                    SyncEvent.NoteAccessRevokedCopyCreated(originalId, copyId, title)
-                }
-            )
-
-            else -> classifyError(response) ?: SyncTaskResult.PermanentFailure("Update failed (${response.code()})")
-        }
+        return pushCrdtUpdate(userId, local)
     }
 
     /**
@@ -330,114 +293,6 @@ class NoteSyncHandler @Inject constructor(
             updatedAtLocal = System.currentTimeMillis(),
             isConflictCopy = false,
             crdtState = localCrdtBytes
-        )
-    }
-
-    private suspend fun handleVersionConflict(
-        userId: String,
-        task: SyncQueueEntity,
-        local: NoteEntity
-    ): SyncTaskResult {
-        val remoteResp = api.note.getNoteById(local.id)
-        if (remoteResp.code() == 404) {
-            return rescueNoteAsCopy(userId, local) { originalId, copyId, title ->
-                SyncEvent.NoteRestoredAsCopy(originalId, copyId, title)
-            }
-        }
-        if (remoteResp.code() == 403) {
-            return rescueNoteAsCopy(userId, local) { originalId, copyId, title ->
-                SyncEvent.NoteAccessRevokedCopyCreated(originalId, copyId, title)
-            }
-        }
-        classifyError(remoteResp)?.let { return it }
-
-        val remote = remoteResp.payload().toEntity(userId, isConflictCopy = false)
-
-        // Case 3: Identical content (e.g. another device/collaborator only toggled pin/archive/reminder)
-        // Rebase serverVersion and retry PUT once without creating a conflict copy.
-        if (NoteConflictResolver.hasSameContent(local, remote) && remote.serverVersion != null) {
-            val rebasedLocal = local.copy(serverVersion = remote.serverVersion)
-            val retryResp = sendUpdateRequest(userId, rebasedLocal, remote.serverVersion)
-            if (retryResp.isSuccessful) {
-                val synced = retryResp.payload().toEntity(userId, isConflictCopy = false)
-                noteDao.insertNote(synced)
-                scheduler.apply(synced)
-                return SyncTaskResult.Success
-            }
-            if (retryResp.code() != 409) {
-                classifyError(retryResp)?.let { return it }
-            }
-        }
-
-        // Case 3b: Non-overlapping block-level edits -> 3-way block merge and retry PUT once
-        val basePayload = task.payloadJson?.let {
-            runCatching { json.decodeFromString<BaseNoteSnapshotPayload>(it) }.getOrNull()
-        }
-        if (basePayload != null && remote.serverVersion != null) {
-            val baseSnap = NoteSnapshot(
-                title = basePayload.title,
-                contentJson = basePayload.content,
-                backgroundColor = basePayload.backgroundColor,
-                version = task.baseVersion ?: local.serverVersion ?: 0L
-            )
-            val localSnap = NoteSnapshot(
-                title = local.title,
-                contentJson = local.content,
-                backgroundColor = local.backgroundColor,
-                version = local.serverVersion ?: 0L
-            )
-            val remoteSnap = NoteSnapshot(
-                title = remote.title,
-                contentJson = remote.content,
-                backgroundColor = remote.backgroundColor,
-                version = remote.serverVersion
-            )
-            val mergeResult = LiveNoteConflictEngine.threeWayMerge(baseSnap, localSnap, remoteSnap)
-            if (mergeResult is ThreeWayMergeResult.CleanMerge) {
-                val mergedEntity = local.copy(
-                    title = mergeResult.merged.title,
-                    content = mergeResult.merged.contentJson,
-                    backgroundColor = mergeResult.merged.backgroundColor,
-                    serverVersion = remote.serverVersion
-                )
-                val retryResp = sendUpdateRequest(userId, mergedEntity, remote.serverVersion)
-                if (retryResp.isSuccessful) {
-                    val synced = retryResp.payload().toEntity(userId, isConflictCopy = false)
-                    noteDao.insertNote(synced)
-                    scheduler.apply(synced)
-                    return SyncTaskResult.Success
-                }
-                if (retryResp.code() != 409) {
-                    classifyError(retryResp)?.let { return it }
-                }
-            }
-        }
-
-        // Case 4: Conflicting content — preserve server version on original ID + save local edits as Conflict Copy.
-        val conflictCopy = NoteConflictResolver.buildConflictCopy(local, userId)
-        db.runInTransaction {
-            noteDao.insertNote(remote)
-            noteDao.insertNote(conflictCopy)
-            SyncQueueCoalescer.enqueue(
-                dao = syncQueueDao,
-                userId = userId,
-                domain = SyncDomain.NOTE,
-                entityId = conflictCopy.id,
-                operation = SyncOperation.CREATE,
-                baseVersion = null
-            )
-        }
-        scheduler.apply(remote)
-        scheduler.apply(conflictCopy)
-
-        return SyncTaskResult.ResolvedWithEvents(
-            listOf(
-                SyncEvent.NoteConflictCopyCreated(
-                    originalId = local.id,
-                    copyId = conflictCopy.id,
-                    title = conflictCopy.title
-                )
-            )
         )
     }
 
@@ -660,26 +515,6 @@ class NoteSyncHandler @Inject constructor(
         classifyError(response)?.let { return it }
         response.checkSuccess()
         return SyncTaskResult.Success
-    }
-
-    private suspend fun sendUpdateRequest(
-        userId: String,
-        note: NoteEntity,
-        version: Long
-    ): Response<ApiResponse<NoteDto>> {
-        val body = UpdateNoteRequest(
-            title = note.title,
-            content = note.content,
-            titleStyle = note.titleStyle.toDto(),
-            contentStyle = note.contentStyle.toDto(),
-            backgroundColor = note.backgroundColor,
-            pinned = note.isPinned,
-            reminderAt = note.reminder?.atMillis?.let { Instant.ofEpochMilli(it).toString() },
-            reminderRepeat = note.reminder?.repeat?.name?.uppercase(),
-            tagIds = resolveTagIds(userId, note),
-            version = version
-        )
-        return api.note.updateNote(note.id, body)
     }
 
     private fun resolveTagIds(userId: String, note: NoteEntity): List<String> {

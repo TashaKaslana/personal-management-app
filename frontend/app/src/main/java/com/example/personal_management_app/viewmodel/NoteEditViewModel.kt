@@ -9,7 +9,6 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.personal_management_app.core.service.SessionManager
-import com.example.personal_management_app.data.crdt.CrdtFeatureFlags
 import com.example.personal_management_app.data.crdt.CrdtRemoteApplyResult
 import com.example.personal_management_app.data.crdt.NoteCaretOverride
 import com.example.personal_management_app.data.crdt.NoteCrdtDocument
@@ -26,12 +25,8 @@ import com.example.personal_management_app.data.realtime.CrdtDeltaPayload
 import com.example.personal_management_app.data.realtime.CrdtSyncReqPayload
 import com.example.personal_management_app.data.realtime.CrdtSyncResPayload
 import com.example.personal_management_app.data.realtime.LiveConnectionState
-import com.example.personal_management_app.data.realtime.LiveMergeOutcome
-import com.example.personal_management_app.data.realtime.LiveNoteConflictEngine
-import com.example.personal_management_app.data.realtime.LiveNoteOp
 import com.example.personal_management_app.data.realtime.LiveNoteSession
 import com.example.personal_management_app.data.realtime.MAX_ABLY_CRDT_DELTA_BASE64_CHARS
-import com.example.personal_management_app.data.realtime.NoteSnapshot
 import com.example.personal_management_app.data.remote.CollaboratorDto
 import com.example.personal_management_app.data.repositories.NoteCollaboratorRepository
 import com.example.personal_management_app.data.repositories.NoteRepository
@@ -53,8 +48,6 @@ import com.example.personal_management_app.ui.components.note.NoteHeading
 import com.example.personal_management_app.ui.components.note.NoteInlineStyle
 import com.example.personal_management_app.ui.components.note.NotePanelType
 import com.example.personal_management_app.ui.components.note.NoteStyleTarget
-import com.example.personal_management_app.ui.components.note.adjustSpans
-import com.example.personal_management_app.ui.components.note.clearInline
 import com.example.personal_management_app.ui.components.note.containsBlock
 import com.example.personal_management_app.ui.components.note.flattenBlocks
 import com.example.personal_management_app.ui.components.note.loadNoteContent
@@ -62,7 +55,6 @@ import com.example.personal_management_app.ui.components.note.loadTitleSpans
 import com.example.personal_management_app.ui.components.note.newNoteBlockId
 import com.example.personal_management_app.ui.components.note.saveNoteContent
 import com.example.personal_management_app.ui.components.note.selectionHasStyle
-import com.example.personal_management_app.ui.components.note.toggleInline
 import kotlin.math.max
 import kotlin.math.min
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -97,20 +89,8 @@ class NoteEditViewModel @Inject constructor(
     private var opPublishJob: Job? = null
     private var autoSaveJob: Job? = null
     private var currentServerVersion: Long? = noteId?.let { noteRepository.get(it)?.serverVersion }
-    private var lastSyncedSnapshot: NoteSnapshot? = noteId?.let { id ->
-        noteRepository.get(id)?.let { e ->
-            e.serverVersion?.let { v ->
-                NoteSnapshot(e.title, e.content, e.backgroundColor, v)
-            }
-        }
-    }
-    private var localLiveSeq: Long = 0L
     private var hasLocalDirtyEdits: Boolean = false
     private var applyingRemoteUpdate: Boolean = false
-    private var previousCollaboratorIds: Set<String> = emptySet()
-
-    private val useCrdtCollab: Boolean
-        get() = CrdtFeatureFlags.useCrdtCollab
 
     private var initialCrdtState: ByteArray? = noteId?.let { noteRepository.get(it)?.crdtState }
     private var crdtEngine: NoteCrdtEditorEngine? = null
@@ -281,29 +261,18 @@ class NoteEditViewModel @Inject constructor(
         val current = note ?: return
         caret = NoteCaret(NoteStyleTarget.Title, current.id, start, end)
         if (title == current.title) return
-        val engine = ensureCrdtEngine()
-        if (engine != null) {
-            val res = engine.applyTitleDiff(current.title, title)
-            applyCrdtProjection(res.projection, markLocalDirty = true)
-            return
-        }
-        titleSpans = adjustSpans(current.title, title, titleSpans)
-        note = current.copy(title = title)
-        commit(blocks)
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.applyTitleDiff(current.title, title)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
     }
 
     fun updateContent(content: String) {
         val nextSpans = loadTitleSpans(content)
         val nextBlocks = loadNoteContent(content)
-        val engine = ensureCrdtEngine()
-        if (engine != null) {
-            titleSpans = nextSpans
-            val res = engine.replaceAllBlocks(nextBlocks)
-            applyCrdtProjection(res.projection, markLocalDirty = true)
-            return
-        }
+        val engine = ensureCrdtEngine() ?: return
         titleSpans = nextSpans
-        commit(nextBlocks)
+        val res = engine.replaceAllBlocks(nextBlocks)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
     }
 
     fun applyHeading(heading: NoteHeading) {
@@ -311,17 +280,13 @@ class NoteEditViewModel @Inject constructor(
         when (currentCaret.target) {
             NoteStyleTarget.Title -> {
                 val updatedStyle = note?.titleStyle?.copy(fontSize = heading.fontSize) ?: return
-                val engine = ensureCrdtEngine()
-                if (engine != null) {
-                    val res = engine.updateTitleStyle(updatedStyle)
-                    applyCrdtProjection(res.projection, markLocalDirty = true)
-                } else {
-                    note = note?.copy(titleStyle = updatedStyle)
-                }
+                val engine = ensureCrdtEngine() ?: return
+                val res = engine.updateTitleStyle(updatedStyle)
+                applyCrdtProjection(res.projection, markLocalDirty = true)
             }
-            NoteStyleTarget.Text -> updateTextHeading(currentCaret.blockId, heading)
-            NoteStyleTarget.Checkbox -> updateCheckboxHeading(currentCaret.blockId, heading)
-            NoteStyleTarget.PanelTitle -> updatePanelHeading(currentCaret.blockId, heading)
+            NoteStyleTarget.Text,
+            NoteStyleTarget.Checkbox,
+            NoteStyleTarget.PanelTitle -> updateBlockHeading(currentCaret.blockId, heading)
             NoteStyleTarget.None -> Unit
         }
     }
@@ -331,37 +296,17 @@ class NoteEditViewModel @Inject constructor(
         val start = min(currentCaret.start, currentCaret.end)
         val end = max(currentCaret.start, currentCaret.end)
         if (start == end) return
-        val engine = ensureCrdtEngine()
-        if (engine != null) {
-            val enable = !selectionHas(style)
-            val res = when (currentCaret.target) {
-                NoteStyleTarget.Title -> engine.applyTitleInlineMark(start, end, style, enable)
-                NoteStyleTarget.Text,
-                NoteStyleTarget.Checkbox,
-                NoteStyleTarget.PanelTitle -> engine.applyInlineMark(currentCaret.blockId, start, end, style, enable)
-                NoteStyleTarget.None -> null
-            }
-            if (res != null) {
-                applyCrdtProjection(res.projection, markLocalDirty = true)
-            }
-            return
+        val engine = ensureCrdtEngine() ?: return
+        val enable = !selectionHas(style)
+        val res = when (currentCaret.target) {
+            NoteStyleTarget.Title -> engine.applyTitleInlineMark(start, end, style, enable)
+            NoteStyleTarget.Text,
+            NoteStyleTarget.Checkbox,
+            NoteStyleTarget.PanelTitle -> engine.applyInlineMark(currentCaret.blockId, start, end, style, enable)
+            NoteStyleTarget.None -> null
         }
-        when (currentCaret.target) {
-            NoteStyleTarget.Title -> {
-                val current = note ?: return
-                titleSpans = toggleInline(current.title.length, titleSpans, start, end, style)
-                commit(blocks)
-            }
-            NoteStyleTarget.Text -> mapText(currentCaret.blockId) { block ->
-                block.copy(spans = toggleInline(block.text.length, block.spans, start, end, style))
-            }
-            NoteStyleTarget.Checkbox -> mapCheckbox(currentCaret.blockId) { block ->
-                block.copy(spans = toggleInline(block.label.length, block.spans, start, end, style))
-            }
-            NoteStyleTarget.PanelTitle -> mapPanel(currentCaret.blockId) { block ->
-                block.copy(titleSpans = toggleInline(block.title.length, block.titleSpans, start, end, style))
-            }
-            NoteStyleTarget.None -> Unit
+        if (res != null) {
+            applyCrdtProjection(res.projection, markLocalDirty = true)
         }
     }
 
@@ -373,52 +318,25 @@ class NoteEditViewModel @Inject constructor(
             clearSelection(currentCaret, start, end)
             return
         }
-        val engine = ensureCrdtEngine()
-        if (engine != null) {
-            when (currentCaret.target) {
-                NoteStyleTarget.Title -> {
-                    val resetStyle = note?.titleStyle?.copy(
-                        fontSize = NoteHeading.Normal.fontSize,
-                        bold = false,
-                        italic = false,
-                        underline = false
-                    ) ?: return
-                    engine.updateTitleStyle(resetStyle)
-                    val res = engine.clearAllTitleInlineMarks()
-                    applyCrdtProjection(res.projection, markLocalDirty = true)
-                }
-                NoteStyleTarget.Text,
-                NoteStyleTarget.Checkbox,
-                NoteStyleTarget.PanelTitle -> {
-                    engine.updateBlockHeading(currentCaret.blockId, NoteHeading.Normal)
-                    val res = engine.clearAllBlockInlineMarks(currentCaret.blockId)
-                    applyCrdtProjection(res.projection, markLocalDirty = true)
-                }
-                NoteStyleTarget.None -> Unit
-            }
-            return
-        }
+        val engine = ensureCrdtEngine() ?: return
         when (currentCaret.target) {
             NoteStyleTarget.Title -> {
-                note = note?.copy(
-                    titleStyle = note?.titleStyle?.copy(
-                        fontSize = NoteHeading.Normal.fontSize,
-                        bold = false,
-                        italic = false,
-                        underline = false
-                    ) ?: return
-                )
-                titleSpans = emptyList()
-                commit(blocks)
+                val resetStyle = note?.titleStyle?.copy(
+                    fontSize = NoteHeading.Normal.fontSize,
+                    bold = false,
+                    italic = false,
+                    underline = false
+                ) ?: return
+                engine.updateTitleStyle(resetStyle)
+                val res = engine.clearAllTitleInlineMarks()
+                applyCrdtProjection(res.projection, markLocalDirty = true)
             }
-            NoteStyleTarget.Text -> mapText(currentCaret.blockId) { block ->
-                block.copy(heading = NoteHeading.Normal, spans = emptyList())
-            }
-            NoteStyleTarget.Checkbox -> mapCheckbox(currentCaret.blockId) { block ->
-                block.copy(heading = NoteHeading.Normal, spans = emptyList())
-            }
-            NoteStyleTarget.PanelTitle -> mapPanel(currentCaret.blockId) { block ->
-                block.copy(titleHeading = NoteHeading.Normal, titleSpans = emptyList())
+            NoteStyleTarget.Text,
+            NoteStyleTarget.Checkbox,
+            NoteStyleTarget.PanelTitle -> {
+                engine.updateBlockHeading(currentCaret.blockId, NoteHeading.Normal)
+                val res = engine.clearAllBlockInlineMarks(currentCaret.blockId)
+                applyCrdtProjection(res.projection, markLocalDirty = true)
             }
             NoteStyleTarget.None -> Unit
         }
@@ -471,14 +389,9 @@ class NoteEditViewModel @Inject constructor(
     }
 
     fun updateBackground(background: String) {
-        val engine = ensureCrdtEngine()
-        if (engine != null) {
-            val res = engine.updateBackgroundColor(background)
-            applyCrdtProjection(res.projection, markLocalDirty = true)
-            return
-        }
-        note = note?.copy(backgroundColor = background)
-        onLocalMutation()
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.updateBackgroundColor(background)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
     }
 
     fun pin() {
@@ -527,11 +440,7 @@ class NoteEditViewModel @Inject constructor(
             crdtEngine?.flushPendingRemoteDeltas(caret)?.let { applyRemoteCrdtResult(it) }
         }
         val baseEntity = mapper.toEntity(note) ?: return
-        val entity = if (useCrdtCollab) {
-            baseEntity.copy(crdtState = ensureCrdtEngine()?.save())
-        } else {
-            baseEntity
-        }
+        val entity = baseEntity.copy(crdtState = ensureCrdtEngine()?.save())
         if (noteId == null && entity.title == newNote.title && entity.content == newNote.content) return
         autoSaveJob?.cancel()
         noteRepository.saveDraft(entity, noteId == null)
@@ -575,13 +484,9 @@ class NoteEditViewModel @Inject constructor(
         } else {
             blocks.flatMap { block -> block.toCheckboxes() }
         }
-        val engine = ensureCrdtEngine()
-        if (engine != null) {
-            val res = engine.replaceAllBlocks(next)
-            applyCrdtProjection(res.projection, markLocalDirty = true)
-            return
-        }
-        commit(next)
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.replaceAllBlocks(next)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
     }
 
     fun addCheckbox() {
@@ -610,140 +515,64 @@ class NoteEditViewModel @Inject constructor(
         caret = NoteCaret(NoteStyleTarget.Text, id, start, end)
         val current = allBlocks.filterIsInstance<NoteBlock.Text>().find { it.id == id } ?: return
         if (current.text == text) return
-        val engine = ensureCrdtEngine()
-        if (engine != null) {
-            val res = engine.applyTextDiff(id, current.text, text)
-            applyCrdtProjection(res.projection, markLocalDirty = true)
-            return
-        }
-        mapText(id) { block ->
-            block.copy(text = text, spans = adjustSpans(block.text, text, block.spans))
-        }
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.applyTextDiff(id, current.text, text)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
     }
 
     fun setCheckboxChecked(id: String, checked: Boolean) {
-        val engine = ensureCrdtEngine()
-        if (engine != null) {
-            val res = engine.updateCheckboxChecked(id, checked)
-            applyCrdtProjection(res.projection, markLocalDirty = true)
-            return
-        }
-        commit(updateBlock(id) { block ->
-            if (block is NoteBlock.Checkbox && block.id == id) block.copy(checked = checked) else block
-        })
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.updateCheckboxChecked(id, checked)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
     }
 
     fun updateCheckboxLabel(id: String, label: String, start: Int = label.length, end: Int = label.length) {
         caret = NoteCaret(NoteStyleTarget.Checkbox, id, start, end)
         val current = allBlocks.filterIsInstance<NoteBlock.Checkbox>().find { it.id == id } ?: return
         if (current.label == label) return
-        val engine = ensureCrdtEngine()
-        if (engine != null) {
-            val res = engine.applyTextDiff(id, current.label, label)
-            applyCrdtProjection(res.projection, markLocalDirty = true)
-            return
-        }
-        mapCheckbox(id) { block ->
-            block.copy(label = label, spans = adjustSpans(block.label, label, block.spans))
-        }
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.applyTextDiff(id, current.label, label)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
     }
 
     fun updateModelTitle(id: String, title: String, start: Int = title.length, end: Int = title.length) {
         caret = NoteCaret(NoteStyleTarget.PanelTitle, id, start, end)
         val current = allBlocks.filterIsInstance<NoteBlock.ModelBox>().find { it.id == id } ?: return
         if (current.title == title) return
-        val engine = ensureCrdtEngine()
-        if (engine != null) {
-            val res = engine.applyTextDiff(id, current.title, title)
-            applyCrdtProjection(res.projection, markLocalDirty = true)
-            return
-        }
-        mapPanel(id) { block ->
-            block.copy(title = title, titleSpans = adjustSpans(block.title, title, block.titleSpans))
-        }
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.applyTextDiff(id, current.title, title)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
     }
 
     fun updatePanelType(id: String, type: NotePanelType) {
-        val engine = ensureCrdtEngine()
-        if (engine != null) {
-            val res = engine.updatePanelType(id, type)
-            applyCrdtProjection(res.projection, markLocalDirty = true)
-            return
-        }
-        mapPanel(id) { it.copy(type = type) }
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.updatePanelType(id, type)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
     }
 
     fun updatePanelBackground(id: String, background: String?) {
-        val engine = ensureCrdtEngine()
-        if (engine != null) {
-            val res = engine.updatePanelBackground(id, background)
-            applyCrdtProjection(res.projection, markLocalDirty = true)
-            return
-        }
-        mapPanel(id) { it.copy(backgroundColor = background?.takeIf { color -> color.isNotBlank() }) }
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.updatePanelBackground(id, background)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
     }
 
-    private fun updateTextHeading(id: String, heading: NoteHeading) {
-        val engine = ensureCrdtEngine()
-        if (engine != null) {
-            val res = engine.updateBlockHeading(id, heading)
-            applyCrdtProjection(res.projection, markLocalDirty = true)
-            return
-        }
-        mapText(id) { it.copy(heading = heading) }
-    }
-
-    private fun updateCheckboxHeading(id: String, heading: NoteHeading) {
-        val engine = ensureCrdtEngine()
-        if (engine != null) {
-            val res = engine.updateBlockHeading(id, heading)
-            applyCrdtProjection(res.projection, markLocalDirty = true)
-            return
-        }
-        mapCheckbox(id) { it.copy(heading = heading) }
-    }
-
-    private fun updatePanelHeading(id: String, heading: NoteHeading) {
-        val engine = ensureCrdtEngine()
-        if (engine != null) {
-            val res = engine.updateBlockHeading(id, heading)
-            applyCrdtProjection(res.projection, markLocalDirty = true)
-            return
-        }
-        mapPanel(id) { it.copy(titleHeading = heading) }
+    private fun updateBlockHeading(id: String, heading: NoteHeading) {
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.updateBlockHeading(id, heading)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
     }
 
     private fun clearSelection(currentCaret: NoteCaret, start: Int, end: Int) {
-        val engine = ensureCrdtEngine()
-        if (engine != null) {
-            val res = when (currentCaret.target) {
-                NoteStyleTarget.Title -> engine.clearTitleInlineMarks(start, end)
-                NoteStyleTarget.Text,
-                NoteStyleTarget.Checkbox,
-                NoteStyleTarget.PanelTitle -> engine.clearInlineMarks(currentCaret.blockId, start, end)
-                NoteStyleTarget.None -> null
-            }
-            if (res != null) {
-                applyCrdtProjection(res.projection, markLocalDirty = true)
-            }
-            return
+        val engine = ensureCrdtEngine() ?: return
+        val res = when (currentCaret.target) {
+            NoteStyleTarget.Title -> engine.clearTitleInlineMarks(start, end)
+            NoteStyleTarget.Text,
+            NoteStyleTarget.Checkbox,
+            NoteStyleTarget.PanelTitle -> engine.clearInlineMarks(currentCaret.blockId, start, end)
+            NoteStyleTarget.None -> null
         }
-        when (currentCaret.target) {
-            NoteStyleTarget.Title -> {
-                val length = note?.title?.length ?: return
-                titleSpans = clearInline(length, titleSpans, start, end)
-                commit(blocks)
-            }
-            NoteStyleTarget.Text -> mapText(currentCaret.blockId) { block ->
-                block.copy(spans = clearInline(block.text.length, block.spans, start, end))
-            }
-            NoteStyleTarget.Checkbox -> mapCheckbox(currentCaret.blockId) { block ->
-                block.copy(spans = clearInline(block.label.length, block.spans, start, end))
-            }
-            NoteStyleTarget.PanelTitle -> mapPanel(currentCaret.blockId) { block ->
-                block.copy(titleSpans = clearInline(block.title.length, block.titleSpans, start, end))
-            }
-            NoteStyleTarget.None -> Unit
+        if (res != null) {
+            applyCrdtProjection(res.projection, markLocalDirty = true)
         }
     }
 
@@ -755,64 +584,37 @@ class NoteEditViewModel @Inject constructor(
      */
     private fun insertAtCaret(block: NoteBlock, keepTrailingText: Boolean = false) {
         val panelId = focusedPanelId()
-        val engine = ensureCrdtEngine()
-        if (engine != null) {
-            if (panelId != null) {
-                val panel = allBlocks.filterIsInstance<NoteBlock.ModelBox>().find { it.id == panelId } ?: return
-                val at = panel.blocks.indexOfFirst { it.id == caret.blockId }
-                val insertAt = if (at >= 0) at + 1 else panel.blocks.size
-                var res = engine.upsertBlock(block, index = insertAt, parentModelBoxId = panelId)
-                val updatedPanel = res.projection.blocks.flattenBlocks()
-                    .filterIsInstance<NoteBlock.ModelBox>()
-                    .find { it.id == panelId }
-                val needsTrailing = keepTrailingText && updatedPanel?.blocks?.lastOrNull() !is NoteBlock.Text
-                if (needsTrailing) {
-                    res = engine.upsertBlock(
-                        NoteBlock.Text(newNoteBlockId(), ""),
-                        index = null,
-                        parentModelBoxId = panelId
-                    )
-                }
-                applyCrdtProjection(res.projection, markLocalDirty = true)
-            } else {
-                val at = blocks.indexOfFirst { it.id == caret.blockId }
-                val insertAt = if (at >= 0) at + 1 else blocks.size
-                var res = engine.upsertBlock(block, index = insertAt, parentModelBoxId = null)
-                val needsTrailing = keepTrailingText && res.projection.blocks.lastOrNull() !is NoteBlock.Text
-                if (needsTrailing) {
-                    res = engine.upsertBlock(
-                        NoteBlock.Text(newNoteBlockId(), ""),
-                        index = null,
-                        parentModelBoxId = null
-                    )
-                }
-                applyCrdtProjection(res.projection, markLocalDirty = true)
-            }
-            return
-        }
+        val engine = ensureCrdtEngine() ?: return
         if (panelId != null) {
             val panel = allBlocks.filterIsInstance<NoteBlock.ModelBox>().find { it.id == panelId } ?: return
             val at = panel.blocks.indexOfFirst { it.id == caret.blockId }
             val insertAt = if (at >= 0) at + 1 else panel.blocks.size
-            val nextBlocks = panel.blocks.toMutableList().apply { add(insertAt, block) }
-            mapPanel(panelId) { panelBlock ->
-                panelBlock.copy(blocks = nextBlocks.withTrailingText(keepTrailingText))
+            var res = engine.upsertBlock(block, index = insertAt, parentModelBoxId = panelId)
+            val updatedPanel = res.projection.blocks.flattenBlocks()
+                .filterIsInstance<NoteBlock.ModelBox>()
+                .find { it.id == panelId }
+            val needsTrailing = keepTrailingText && updatedPanel?.blocks?.lastOrNull() !is NoteBlock.Text
+            if (needsTrailing) {
+                res = engine.upsertBlock(
+                    NoteBlock.Text(newNoteBlockId(), ""),
+                    index = null,
+                    parentModelBoxId = panelId
+                )
             }
+            applyCrdtProjection(res.projection, markLocalDirty = true)
         } else {
             val at = blocks.indexOfFirst { it.id == caret.blockId }
             val insertAt = if (at >= 0) at + 1 else blocks.size
-            val nextBlocks = blocks.toMutableList().apply { add(insertAt, block) }
-            commit(nextBlocks.withTrailingText(keepTrailingText))
-        }
-    }
-
-    private fun List<NoteBlock>.withTrailingText(enabled: Boolean): List<NoteBlock> {
-        if (!enabled) return this
-        val last = lastOrNull()
-        return if (last == null || last is NoteBlock.Text) {
-            this
-        } else {
-            this + NoteBlock.Text(newNoteBlockId(), "")
+            var res = engine.upsertBlock(block, index = insertAt, parentModelBoxId = null)
+            val needsTrailing = keepTrailingText && res.projection.blocks.lastOrNull() !is NoteBlock.Text
+            if (needsTrailing) {
+                res = engine.upsertBlock(
+                    NoteBlock.Text(newNoteBlockId(), ""),
+                    index = null,
+                    parentModelBoxId = null
+                )
+            }
+            applyCrdtProjection(res.projection, markLocalDirty = true)
         }
     }
 
@@ -851,50 +653,10 @@ class NoteEditViewModel @Inject constructor(
         else -> listOf(this)
     }
 
-    private fun mapText(id: String, transform: (NoteBlock.Text) -> NoteBlock.Text) {
-        commit(updateBlock(id) { block ->
-            if (block is NoteBlock.Text) transform(block) else block
-        })
-    }
-
-    private fun mapCheckbox(id: String, transform: (NoteBlock.Checkbox) -> NoteBlock.Checkbox) {
-        commit(updateBlock(id) { block ->
-            if (block is NoteBlock.Checkbox) transform(block) else block
-        })
-    }
-
-    private fun mapPanel(id: String, transform: (NoteBlock.ModelBox) -> NoteBlock.ModelBox) {
-        commit(updateBlock(id) { block ->
-            if (block is NoteBlock.ModelBox) transform(block) else block
-        })
-    }
-
-    /** Rewrites the matching block wherever it lives, top level or nested in a panel. */
-    private fun updateBlock(id: String, transform: (NoteBlock) -> NoteBlock): List<NoteBlock> =
-        blocks.map { block -> block.updateWithin(id, transform) }
-
-    private fun NoteBlock.updateWithin(id: String, transform: (NoteBlock) -> NoteBlock): NoteBlock {
-        if (this.id == id) return transform(this)
-        if (this is NoteBlock.ModelBox && containsBlock(id)) {
-            return copy(blocks = blocks.map { child -> child.updateWithin(id, transform) })
-        }
-        return this
-    }
-
-    private fun commit(next: List<NoteBlock>) {
-        blocks = next
-        note = note?.copy(content = saveNoteContent(next, titleSpans))
-        if (!applyingRemoteUpdate) {
-            onLocalMutation()
-        }
-    }
-
     init {
-        if (useCrdtCollab) {
-            ensureCrdtEngine()?.let { engine ->
-                if (initialCrdtState != null) {
-                    applyCrdtProjection(engine.project(), markLocalDirty = false)
-                }
+        ensureCrdtEngine()?.let { engine ->
+            if (initialCrdtState != null) {
+                applyCrdtProjection(engine.project(), markLocalDirty = false)
             }
         }
         if (noteId != null) {
@@ -904,7 +666,6 @@ class NoteEditViewModel @Inject constructor(
     }
 
     private fun ensureCrdtEngine(): NoteCrdtEditorEngine? {
-        if (!useCrdtCollab) return null
         crdtEngine?.let { return it }
         val current = note ?: return null
         val contentDoc = NoteContentDocument(
@@ -926,7 +687,6 @@ class NoteEditViewModel @Inject constructor(
     }
 
     private fun refreshCrdtEngineFromEntity(entity: NoteEntity) {
-        if (!useCrdtCollab) return
         initialCrdtState = entity.crdtState
         val contentDoc = NoteContentDocument(
             version = 2,
@@ -990,17 +750,12 @@ class NoteEditViewModel @Inject constructor(
                 currentServerVersion = entity.serverVersion
                 if (!hasLocalDirtyEdits) {
                     val incoming = mapper.toEditDto(entity) ?: return@collect
-                    entity.serverVersion?.let { v ->
-                        lastSyncedSnapshot = NoteSnapshot(entity.title, entity.content, entity.backgroundColor, v)
-                    }
                     applyingRemoteUpdate = true
                     try {
                         note = incoming
                         titleSpans = loadTitleSpans(incoming.content)
                         blocks = loadNoteContent(incoming.content)
-                        if (useCrdtCollab) {
-                            refreshCrdtEngineFromEntity(entity)
-                        }
+                        refreshCrdtEngineFromEntity(entity)
                     } finally {
                         applyingRemoteUpdate = false
                     }
@@ -1059,62 +814,40 @@ class NoteEditViewModel @Inject constructor(
                 created.connectionState.collect { state ->
                     val prev = _liveConnectionState.value
                     _liveConnectionState.value = state
-                    if (useCrdtCollab && state == LiveConnectionState.CONNECTED && prev != LiveConnectionState.CONNECTED) {
+                    if (state == LiveConnectionState.CONNECTED && prev != LiveConnectionState.CONNECTED) {
                         sendCrdtSyncRequest()
                     }
                 }
             }
             launch {
                 created.activeCollaborators.collect { members ->
-                    val newIds = members.map { it.userId }.toSet()
-                    val someoneJoined = (newIds - previousCollaboratorIds).isNotEmpty()
-                    previousCollaboratorIds = newIds
                     _activeCollaborators.value = members
-                    // In-flight catch-up for legacy op.sync; CRDT peers use crdt.sync_req/res
-                    if (!useCrdtCollab && someoneJoined && hasLocalDirtyEdits) {
-                        publishCurrentStateNow()
-                    }
-                }
-            }
-            launch {
-                created.remoteOps.collect { op ->
-                    if (!useCrdtCollab) {
-                        applyRemoteOp(op)
-                    }
                 }
             }
             launch {
                 created.crdtDeltas.collect { payload ->
-                    if (useCrdtCollab) {
-                        decodeBase64Safe(payload.deltaBase64)?.let { delta ->
-                            applyRemoteCrdtDelta(delta)
-                            crdtEngine?.let { lastPublishedCrdtHeads = it.getHeads() }
-                        }
+                    decodeBase64Safe(payload.deltaBase64)?.let { delta ->
+                        applyRemoteCrdtDelta(delta)
+                        crdtEngine?.let { lastPublishedCrdtHeads = it.getHeads() }
                     }
                 }
             }
             launch {
                 created.crdtSyncRequests.collect { req ->
-                    if (useCrdtCollab) {
-                        handleCrdtSyncRequest(req)
-                    }
+                    handleCrdtSyncRequest(req)
                 }
             }
             launch {
                 created.crdtSyncResponses.collect { res ->
-                    if (useCrdtCollab) {
-                        decodeBase64Safe(res.deltaBase64)?.let { delta ->
-                            applyRemoteCrdtDelta(delta)
-                            crdtEngine?.let { lastPublishedCrdtHeads = it.getHeads() }
-                        }
+                    decodeBase64Safe(res.deltaBase64)?.let { delta ->
+                        applyRemoteCrdtDelta(delta)
+                        crdtEngine?.let { lastPublishedCrdtHeads = it.getHeads() }
                     }
                 }
             }
             launch {
                 created.crdtCheckpoints.collect { event ->
-                    if (useCrdtCollab) {
-                        handleCrdtCheckpoint(event)
-                    }
+                    handleCrdtCheckpoint(event)
                 }
             }
             launch {
@@ -1122,7 +855,6 @@ class NoteEditViewModel @Inject constructor(
                     val localVer = currentServerVersion ?: -1L
                     if (event.version > localVer) {
                         if (hasLocalDirtyEdits) {
-                            // Push through SyncEngine so CRDT sync (or legacy 3-way merge) handles it safely
                             saveDraft()
                         }
                         syncEngine.syncNow(setOf(SyncDomain.NOTE))
@@ -1174,29 +906,9 @@ class NoteEditViewModel @Inject constructor(
 
         if (noteId != null && baseVer != null && session != null && !current.isViewer) {
             opPublishJob?.cancel()
-            if (useCrdtCollab) {
-                opPublishJob = viewModelScope.launch {
-                    delay(120L)
-                    publishPendingCrdtDelta(session.userId)
-                }
-            } else {
-                opPublishJob = viewModelScope.launch {
-                    delay(200L)
-                    val latest = note ?: return@launch
-                    localLiveSeq += 1L
-                    liveSession?.publishOp(
-                        LiveNoteOp(
-                            opType = "op.sync",
-                            baseVersion = currentServerVersion ?: baseVer,
-                            liveSeq = localLiveSeq,
-                            clientId = session.userId,
-                            blockId = caret.blockId.ifBlank { null },
-                            title = latest.title,
-                            contentJson = latest.content,
-                            backgroundColor = latest.backgroundColor
-                        )
-                    )
-                }
+            opPublishJob = viewModelScope.launch {
+                delay(120L)
+                publishPendingCrdtDelta(session.userId)
             }
         }
 
@@ -1282,62 +994,6 @@ class NoteEditViewModel @Inject constructor(
 
     private fun decodeBase64Safe(encoded: String): ByteArray? =
         runCatching { Base64.getDecoder().decode(encoded.trim()) }.getOrNull()
-
-    private fun publishCurrentStateNow() {
-        val current = note ?: return
-        val session = sessionManager.sessionState.value ?: return
-        val baseVer = currentServerVersion ?: return
-        if (current.isViewer) return
-        localLiveSeq += 1L
-        liveSession?.publishOp(
-            LiveNoteOp(
-                opType = "op.sync",
-                baseVersion = baseVer,
-                liveSeq = localLiveSeq,
-                clientId = session.userId,
-                blockId = caret.blockId.ifBlank { null },
-                title = current.title,
-                contentJson = current.content,
-                backgroundColor = current.backgroundColor
-            )
-        )
-    }
-
-    private fun applyRemoteOp(op: LiveNoteOp) {
-        val localVer = currentServerVersion ?: return
-        val current = note ?: return
-        val myUid = sessionManager.sessionState.value?.userId.orEmpty()
-        val base = lastSyncedSnapshot ?: NoteSnapshot(current.title, current.content, current.backgroundColor, localVer)
-        val local = NoteSnapshot(current.title, current.content, current.backgroundColor, localVer)
-
-        when (val outcome = LiveNoteConflictEngine.mergeLiveOp(base, local, op, myUid, localLiveSeq)) {
-            LiveMergeOutcome.IgnoredStale -> return
-            is LiveMergeOutcome.NeedsRebase -> {
-                viewModelScope.launch {
-                    if (hasLocalDirtyEdits) saveDraft()
-                    syncEngine.syncNow(setOf(SyncDomain.NOTE))
-                }
-            }
-            is LiveMergeOutcome.Applied -> {
-                localLiveSeq = max(localLiveSeq, op.liveSeq)
-                applyingRemoteUpdate = true
-                try {
-                    note = current.copy(
-                        title = outcome.merged.title,
-                        content = outcome.merged.contentJson,
-                        backgroundColor = outcome.merged.backgroundColor
-                    )
-                    titleSpans = loadTitleSpans(outcome.merged.contentJson)
-                    blocks = loadNoteContent(outcome.merged.contentJson)
-                } finally {
-                    applyingRemoteUpdate = false
-                }
-                if (outcome.conflictNotice != null) {
-                    liveAccessNotice = outcome.conflictNotice
-                }
-            }
-        }
-    }
 
     override fun onCleared() {
         opPublishJob?.cancel()

@@ -6,7 +6,6 @@ import kotlinx.coroutines.flow.StateFlow
 interface LiveNoteSession {
     val connectionState: StateFlow<LiveConnectionState>
     val activeCollaborators: StateFlow<List<CollaboratorPresence>>
-    val remoteOps: SharedFlow<LiveNoteOp>
     val committedEvents: SharedFlow<NoteCommittedPayload>
     val accessChangedEvents: SharedFlow<NoteAccessChangedPayload>
     val crdtDeltas: SharedFlow<CrdtDeltaPayload>
@@ -16,7 +15,6 @@ interface LiveNoteSession {
 
     fun start(noteId: String, myPresence: CollaboratorPresence, canPublish: Boolean)
     fun updatePresence(focusedBlockId: String?, isTyping: Boolean)
-    fun publishOp(op: LiveNoteOp)
     fun publishCrdtDelta(payload: CrdtDeltaPayload): Boolean
     fun publishCrdtSyncReq(payload: CrdtSyncReqPayload)
     fun publishCrdtSyncRes(payload: CrdtSyncResPayload): Boolean

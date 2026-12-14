@@ -42,8 +42,7 @@ data class CrdtLocalMutationResult(
 )
 
 /**
- * Stateful CRDT editor controller used by [com.example.personal_management_app.viewmodel.NoteEditViewModel]
- * when [CrdtFeatureFlags.useCrdtCollab] is enabled.
+ * Stateful CRDT editor controller used by [com.example.personal_management_app.viewmodel.NoteEditViewModel].
  *
  * Responsibilities:
  * - Owns the active [NoteCrdtDocument] replica.

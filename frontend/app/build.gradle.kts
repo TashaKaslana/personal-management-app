@@ -31,19 +31,6 @@ android {
             "BACKEND_URL must be an HTTP or HTTPS base URL"
         }
         buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
-        val envUseCrdtCollab = providers.fileContents(rootProject.layout.projectDirectory.file(".env")).asText.map { contents ->
-            contents.lineSequence().map { it.trim() }
-                .firstOrNull { it.startsWith("USE_CRDT_COLLAB=") }
-                ?.substringAfter('=')?.trim()?.removeSurrounding("\"")?.removeSurrounding("'")
-                ?.toBooleanStrictOrNull()
-                ?: true
-        }
-        val useCrdtCollab = providers.gradleProperty("useCrdtCollab")
-            .map { it.toBooleanStrictOrNull() ?: true }
-            .orElse(envUseCrdtCollab)
-            .orElse(true)
-            .get()
-        buildConfigField("boolean", "USE_CRDT_COLLAB", useCrdtCollab.toString())
         minSdk = 26
         targetSdk = 37
         versionCode = 1

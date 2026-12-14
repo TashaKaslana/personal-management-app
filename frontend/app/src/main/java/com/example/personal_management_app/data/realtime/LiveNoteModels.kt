@@ -21,18 +21,6 @@ data class CollaboratorPresence(
 )
 
 @Serializable
-data class LiveNoteOp(
-    val opType: String,
-    val baseVersion: Long,
-    val liveSeq: Long,
-    val clientId: String,
-    val blockId: String? = null,
-    val title: String? = null,
-    val contentJson: String? = null,
-    val backgroundColor: String? = null
-)
-
-@Serializable
 data class NoteCommittedPayload(
     val noteId: String,
     val version: Long,
