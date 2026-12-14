@@ -13,4 +13,9 @@ interface AuthApi {
     suspend fun register(
         @Body request: RegisterRequest,
     ): Response<ApiResponse<AuthResponse>>
+
+    @POST("auth/firebase")
+    suspend fun loginWithFirebase(
+        @Body request: FirebaseLoginRequest,
+    ): Response<ApiResponse<AuthResponse>>
 }

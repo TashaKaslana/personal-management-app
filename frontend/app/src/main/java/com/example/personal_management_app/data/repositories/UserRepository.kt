@@ -38,6 +38,12 @@ class UserRepository @Inject constructor(
         return cacheSession(response.payload())
     }
 
+    suspend fun loginWithFirebase(idToken: String): AuthResult {
+        val response = api.auth.loginWithFirebase(FirebaseLoginRequest(idToken.trim()))
+        if (response.code() == 401) return AuthResult.SocialAuthFailed()
+        return cacheSession(response.payload())
+    }
+
     private fun cacheSession(auth: AuthResponse): AuthResult {
         val user = cacheUser(auth.user ?: throw IOException("Missing user in auth response"))
         val token = auth.token ?: throw IOException("Missing session token")
