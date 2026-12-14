@@ -1,5 +1,6 @@
 package com.example.personal_management_app.data.repositories
 
+import android.content.Context
 import com.example.personal_management_app.data.entities.ProfileEntity
 import com.example.personal_management_app.data.local.AppDatabase
 import com.example.personal_management_app.data.local.entities.UserEntity
@@ -10,8 +11,12 @@ import com.example.personal_management_app.data.local.sync.SyncState
 import com.example.personal_management_app.data.remote.*
 import com.example.personal_management_app.data.sync.SyncEngine
 import com.example.personal_management_app.dtos.AuthResult
+import com.example.personal_management_app.utils.downloadAvatarToStorage
+import com.example.personal_management_app.utils.isRemoteUrl
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.io.File
 import java.io.IOException
 import java.time.Instant
 import javax.inject.Inject
@@ -19,6 +24,7 @@ import javax.inject.Singleton
 
 @Singleton
 class UserRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val db: AppDatabase,
     private val api: BackendApi,
     private val syncEngine: SyncEngine
@@ -44,21 +50,33 @@ class UserRepository @Inject constructor(
         return cacheSession(response.payload())
     }
 
-    private fun cacheSession(auth: AuthResponse): AuthResult {
+    private suspend fun cacheSession(auth: AuthResponse): AuthResult {
         val user = cacheUser(auth.user ?: throw IOException("Missing user in auth response"))
         val token = auth.token ?: throw IOException("Missing session token")
         return AuthResult.Success(user.toProfileEntity(), token)
     }
 
-    private fun cacheUser(dto: UserDto): UserEntity {
+    private suspend fun cacheUser(dto: UserDto): UserEntity {
         val id = dto.id ?: throw IOException("Missing user id")
+        val existingAvatar = userDao.getUserById(id)?.avatar
+        val hasLocalAvatar = !existingAvatar.isNullOrBlank() &&
+            !isRemoteUrl(existingAvatar) &&
+            (existingAvatar.startsWith("content://") || File(existingAvatar.removePrefix("file://")).exists())
+
+        val resolvedAvatar = when {
+            hasLocalAvatar -> existingAvatar
+            isRemoteUrl(dto.avatarUrl) -> downloadAvatarToStorage(context, dto.avatarUrl!!, id) ?: dto.avatarUrl
+            else -> dto.avatarUrl ?: existingAvatar
+        }
+
         val user = UserEntity(
             id = id,
             email = dto.email.orEmpty(),
             password = "",
             name = dto.name.orEmpty(),
             username = dto.username.orEmpty(),
-            avatar = userDao.getUserById(id)?.avatar ?: dto.avatarUrl,
+            avatar = resolvedAvatar,
+            hasPassword = dto.hasPassword,
             role = dto.role?.name.orEmpty(),
             createdAt = dto.createdAt?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
                 ?: System.currentTimeMillis(),

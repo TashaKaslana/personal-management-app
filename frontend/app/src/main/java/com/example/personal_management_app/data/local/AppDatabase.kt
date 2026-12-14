@@ -23,7 +23,7 @@ import com.example.personal_management_app.data.entities.TagEntity
         FeedbackEntity::class,
         SyncQueueEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 @TypeConverters(RoomConverters::class)

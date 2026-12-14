@@ -8,6 +8,7 @@ data class ProfileEntity(
     val username: String,
     val password: String,
     val avatar: String? = null,
+    val hasPassword: Boolean = true,
     val role: String,
     val createdAt: Date,
     val updatedAt: Date,
