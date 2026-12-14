@@ -13,6 +13,7 @@ public class UserDto {
     private String username;
     private String email;
     private String avatarUrl;
+    private boolean hasPassword;
     private RoleDto role;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;

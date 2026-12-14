@@ -16,6 +16,7 @@ import java.util.List;
 @Mapper(componentModel = "spring", uses = {RoleMapper.class}, unmappedTargetPolicy = org.mapstruct.ReportingPolicy.IGNORE)
 public interface UserMapper {
     @Mapping(target = "role", source = "role")
+    @Mapping(target = "hasPassword", expression = "java(user.getPasswordHash() != null && !user.getPasswordHash().isBlank())")
     UserDto toDto(User user);
 
     List<UserDto> toDtoList(List<User> users);
