@@ -62,6 +62,17 @@ interface NoteApi {
         @Body request: UpdateNoteRequest,
     ): Response<ApiResponse<NoteDto>>
 
+    @POST("notes/{id}/crdt/sync")
+    suspend fun syncNoteCrdt(
+        @Path("id") id: String,
+        @Body request: NoteCrdtSyncRequest,
+    ): Response<ApiResponse<NoteCrdtSyncResponse>>
+
+    @GET("notes/{id}/crdt/state")
+    suspend fun getNoteCrdtState(
+        @Path("id") id: String,
+    ): Response<ApiResponse<NoteCrdtStateResponse>>
+
     @PATCH("notes/{id}/pin")
     suspend fun setNotePinned(
         @Path("id") id: String,

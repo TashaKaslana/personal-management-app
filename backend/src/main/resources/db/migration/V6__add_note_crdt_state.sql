@@ -1,0 +1,2 @@
+ALTER TABLE notes ADD COLUMN crdt_state BYTEA;
+ALTER TABLE notes ADD COLUMN crdt_updated_at TIMESTAMPTZ;

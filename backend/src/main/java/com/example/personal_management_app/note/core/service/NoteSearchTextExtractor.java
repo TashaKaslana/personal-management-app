@@ -72,27 +72,36 @@ public class NoteSearchTextExtractor {
     }
 
     private void appendBlockText(JsonNode blocks, StringJoiner joiner) {
-        for (JsonNode wrapper : blocks) {
-            if (wrapper == null || !wrapper.isObject() || wrapper.isEmpty()) {
+        for (JsonNode entry : blocks) {
+            if (entry == null || !entry.isObject() || entry.isEmpty()) {
                 continue;
             }
-            wrapper.forEachEntry((tag, block) -> {
+            String flatType = stringValue(entry, "type");
+            if (flatType != null && TEXT_BLOCK_TAGS.contains(flatType)) {
+                appendTypedBlock(flatType, entry, joiner);
+                continue;
+            }
+            entry.forEachEntry((tag, block) -> {
                 if (!TEXT_BLOCK_TAGS.contains(tag) || block == null || !block.isObject()) {
                     return;
                 }
-                switch (tag) {
-                    case "Text" -> appendNonBlank(joiner, stringValue(block, "text"));
-                    case "Checkbox" -> appendNonBlank(joiner, stringValue(block, "label"));
-                    case "ModelBox" -> {
-                        appendNonBlank(joiner, stringValue(block, "title"));
-                        JsonNode nested = block.get("blocks");
-                        if (nested != null && nested.isArray()) {
-                            appendBlockText(nested, joiner);
-                        }
-                    }
-                    default -> { }
-                }
+                appendTypedBlock(tag, block, joiner);
             });
+        }
+    }
+
+    private void appendTypedBlock(String tag, JsonNode block, StringJoiner joiner) {
+        switch (tag) {
+            case "Text" -> appendNonBlank(joiner, stringValue(block, "text"));
+            case "Checkbox" -> appendNonBlank(joiner, stringValue(block, "label"));
+            case "ModelBox" -> {
+                appendNonBlank(joiner, stringValue(block, "title"));
+                JsonNode nested = block.get("blocks");
+                if (nested != null && nested.isArray()) {
+                    appendBlockText(nested, joiner);
+                }
+            }
+            default -> { }
         }
     }
 

@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
+import com.example.personal_management_app.data.crdt.NoteCaretOverride
 import com.example.personal_management_app.utils.toComposeColor
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -340,7 +342,9 @@ fun NoteRenderer(
     pendingPanelFocusId: String? = null,
     focusedPanelId: String? = null,
     onPanelFocusConsumed: () -> Unit = {},
-    readOnly: Boolean = false
+    readOnly: Boolean = false,
+    caretOverride: NoteCaretOverride? = null,
+    onCompositionChanged: (Boolean) -> Unit = {}
 ) {
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -349,6 +353,13 @@ fun NoteRenderer(
         blocks.forEach { block ->
             when (block) {
                 is NoteBlock.Text -> {
+                    val overrideRange = if (
+                        caretOverride != null &&
+                        caretOverride.target == NoteStyleTarget.Text &&
+                        caretOverride.blockId == block.id
+                    ) {
+                        TextRange(caretOverride.start, caretOverride.end)
+                    } else null
                     NoteStyledField(
                         text = block.text,
                         spans = block.spans,
@@ -358,11 +369,21 @@ fun NoteRenderer(
                         },
                         fieldKey = block.id,
                         readOnly = readOnly,
+                        selectionOverride = overrideRange,
+                        selectionOverrideRevision = caretOverride?.revision ?: 0L,
+                        onCompositionChanged = onCompositionChanged,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
 
                 is NoteBlock.Checkbox -> {
+                    val overrideRange = if (
+                        caretOverride != null &&
+                        caretOverride.target == NoteStyleTarget.Checkbox &&
+                        caretOverride.blockId == block.id
+                    ) {
+                        TextRange(caretOverride.start, caretOverride.end)
+                    } else null
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
@@ -383,6 +404,9 @@ fun NoteRenderer(
                             },
                             fieldKey = block.id,
                             readOnly = readOnly,
+                            selectionOverride = overrideRange,
+                            selectionOverrideRevision = caretOverride?.revision ?: 0L,
+                            onCompositionChanged = onCompositionChanged,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -391,6 +415,13 @@ fun NoteRenderer(
                 is NoteBlock.Image -> NoteImageBlock(uri = block.uri)
 
                 is NoteBlock.ModelBox -> {
+                    val panelTitleOverride = if (
+                        caretOverride != null &&
+                        caretOverride.target == NoteStyleTarget.PanelTitle &&
+                        caretOverride.blockId == block.id
+                    ) {
+                        TextRange(caretOverride.start, caretOverride.end)
+                    } else null
                     NotePanel(
                         block = block,
                         textStyle = textStyle,
@@ -399,6 +430,9 @@ fun NoteRenderer(
                         autoFocusTitle = !readOnly && pendingPanelFocusId == block.id,
                         onTitleFocusConsumed = onPanelFocusConsumed,
                         readOnly = readOnly,
+                        titleSelectionOverride = panelTitleOverride,
+                        titleSelectionOverrideRevision = caretOverride?.revision ?: 0L,
+                        onTitleCompositionChanged = onCompositionChanged,
                         onTitleEdit = { title, start, end ->
                             onModelTitleChange(block.id, title, start, end)
                         }
@@ -415,7 +449,9 @@ fun NoteRenderer(
                             pendingPanelFocusId = pendingPanelFocusId,
                             focusedPanelId = focusedPanelId,
                             onPanelFocusConsumed = onPanelFocusConsumed,
-                            readOnly = readOnly
+                            readOnly = readOnly,
+                            caretOverride = caretOverride,
+                            onCompositionChanged = onCompositionChanged
                         )
                     }
                 }
@@ -434,6 +470,9 @@ private fun NotePanel(
     onTitleFocusConsumed: () -> Unit,
     onTitleEdit: (String, Int, Int) -> Unit,
     readOnly: Boolean = false,
+    titleSelectionOverride: TextRange? = null,
+    titleSelectionOverrideRevision: Long = 0L,
+    onTitleCompositionChanged: (Boolean) -> Unit = {},
     content: @Composable (TextStyle) -> Unit
 ) {
     val decorated = block.type != NotePanelType.Inherit
@@ -498,6 +537,9 @@ private fun NotePanel(
                     fieldKey = block.id + ":title",
                     focusRequester = focusRequester,
                     readOnly = readOnly,
+                    selectionOverride = titleSelectionOverride,
+                    selectionOverrideRevision = titleSelectionOverrideRevision,
+                    onCompositionChanged = onTitleCompositionChanged,
                     modifier = Modifier.fillMaxWidth()
                 )
                 content(panelStyle)

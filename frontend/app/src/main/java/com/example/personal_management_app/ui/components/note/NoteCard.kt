@@ -37,9 +37,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.personal_management_app.data.crdt.NoteCaretOverride
 import com.example.personal_management_app.data.local.sync.SyncState
 import com.example.personal_management_app.dtos.NoteEditDto
 import com.example.personal_management_app.dtos.toCompose
@@ -54,9 +56,17 @@ fun NoteCardTextEditor(
     contentColor: Color = Color.Black,
     bodyContent: (@Composable () -> Unit)? = null,
     readOnly: Boolean = false,
+    caretOverride: NoteCaretOverride? = null,
+    onTitleCompositionChanged: (Boolean) -> Unit = {},
 ) {
     val scrollState = rememberScrollState()
     var bodyState by remember { mutableStateOf(note.content) }
+    val titleOverride = if (
+        caretOverride != null &&
+        caretOverride.target == NoteStyleTarget.Title
+    ) {
+        TextRange(caretOverride.start, caretOverride.end)
+    } else null
 
     Column(
         modifier = modifier
@@ -72,6 +82,9 @@ fun NoteCardTextEditor(
             onEdit = onTitleUpdate,
             fieldKey = note.id,
             readOnly = readOnly,
+            selectionOverride = titleOverride,
+            selectionOverrideRevision = caretOverride?.revision ?: 0L,
+            onCompositionChanged = onTitleCompositionChanged,
             modifier = Modifier.fillMaxWidth()
         )
 

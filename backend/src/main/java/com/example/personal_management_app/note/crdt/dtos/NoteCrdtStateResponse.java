@@ -1,0 +1,15 @@
+package com.example.personal_management_app.note.crdt.dtos;
+
+import java.time.OffsetDateTime;
+import java.util.UUID;
+
+/**
+ * Response returned by {@code GET /notes/{id}/crdt/state}.
+ */
+public record NoteCrdtStateResponse(
+        UUID noteId,
+        long version,
+        String crdtStateBase64,
+        OffsetDateTime crdtUpdatedAt
+) {
+}

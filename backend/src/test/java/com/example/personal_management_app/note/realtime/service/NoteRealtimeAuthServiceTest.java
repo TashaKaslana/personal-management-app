@@ -9,6 +9,10 @@ import com.example.personal_management_app.note.realtime.config.AblyProperties;
 import com.example.personal_management_app.note.realtime.dtos.AblyTokenRequestDto;
 import com.example.personal_management_app.note.realtime.exception.RealtimeUnavailableException;
 import com.example.personal_management_app.note.realtime.gateway.DefaultAblyGateway;
+
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -33,12 +37,16 @@ class NoteRealtimeAuthServiceTest {
     private AblyProperties properties;
     private NoteRealtimeAuthService authService;
 
+    private ObjectMapper objectMapper = JsonMapper.builder()
+        .findAndAddModules()
+        .build();
+
     @BeforeEach
     void setUp() {
         properties = new AblyProperties();
         properties.setApiKey("testApp.testKey:testSecret1234567890");
         properties.setTokenTtlSeconds(900);
-        DefaultAblyGateway gateway = new DefaultAblyGateway(properties);
+        DefaultAblyGateway gateway = new DefaultAblyGateway(properties, objectMapper);
         authService = new NoteRealtimeAuthService(noteService, currentUserProvider, gateway, properties);
     }
 
@@ -113,7 +121,7 @@ class NoteRealtimeAuthServiceTest {
         AblyProperties disabledProps = new AblyProperties();
         disabledProps.setApiKey("");
         NoteRealtimeAuthService disabledService = new NoteRealtimeAuthService(
-                noteService, currentUserProvider, new DefaultAblyGateway(disabledProps), disabledProps
+                noteService, currentUserProvider, new DefaultAblyGateway(disabledProps, objectMapper), disabledProps
         );
         UUID actor = UUID.randomUUID();
         UUID noteId = UUID.randomUUID();

@@ -1,5 +1,7 @@
 package com.example.personal_management_app.data.sync
 
+import com.example.personal_management_app.data.crdt.CrdtFeatureFlags
+import com.example.personal_management_app.data.crdt.NoteCrdtDocument
 import com.example.personal_management_app.data.entities.NoteEntity
 import com.example.personal_management_app.data.entities.NoteReminder
 import com.example.personal_management_app.data.entities.ReminderRepeat
@@ -15,19 +17,26 @@ import com.example.personal_management_app.data.realtime.ThreeWayMergeResult
 import com.example.personal_management_app.data.remote.ApiResponse
 import com.example.personal_management_app.data.remote.BackendApi
 import com.example.personal_management_app.data.remote.CreateNoteRequest
+import com.example.personal_management_app.data.remote.NoteCrdtSyncRequest
 import com.example.personal_management_app.data.remote.NoteDto
 import com.example.personal_management_app.data.remote.NoteTextStyleDto
 import com.example.personal_management_app.data.remote.SetArchiveStatusRequest
+import com.example.personal_management_app.data.remote.SetNoteTagsRequest
 import com.example.personal_management_app.data.remote.SetPinStatusRequest
 import com.example.personal_management_app.data.remote.SetReminderRequest
 import com.example.personal_management_app.data.remote.UpdateNoteRequest
 import com.example.personal_management_app.data.repositories.checkSuccess
 import com.example.personal_management_app.data.repositories.payload
 import com.example.personal_management_app.dtos.NoteTextStyle
+import com.example.personal_management_app.ui.components.note.NoteContentDocument
+import com.example.personal_management_app.ui.components.note.loadNoteContent
+import com.example.personal_management_app.ui.components.note.loadTitleSpans
+import com.example.personal_management_app.ui.components.note.saveNoteContent
 import com.example.personal_management_app.ui.screen.reminder.ReminderScheduler
 import kotlinx.serialization.json.Json
 import retrofit2.Response
 import java.time.Instant
+import java.util.Base64
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -84,7 +93,16 @@ class NoteSyncHandler @Inject constructor(
                 if (local != null && (local.syncState != SyncState.SYNCED || id in dirtyQueueIds)) {
                     continue
                 }
-                val synced = dto.toEntity(userId, isConflictCopy = local?.isConflictCopy ?: false)
+                val preservedCrdtState = if (local != null && local.serverVersion == dto.version) {
+                    local.crdtState
+                } else {
+                    null
+                }
+                val synced = dto.toEntity(
+                    uid = userId,
+                    isConflictCopy = local?.isConflictCopy ?: false,
+                    crdtState = preservedCrdtState
+                )
                 noteDao.insertNote(synced)
                 upsertedNotes.add(synced)
             }
@@ -173,6 +191,10 @@ class NoteSyncHandler @Inject constructor(
             return pushCreate(userId, task)
         }
 
+        if (CrdtFeatureFlags.useCrdtCollab) {
+            return pushCrdtUpdate(userId, local)
+        }
+
         val versionToSend = local.serverVersion
         val response = sendUpdateRequest(userId, local, versionToSend)
 
@@ -202,6 +224,113 @@ class NoteSyncHandler @Inject constructor(
 
             else -> classifyError(response) ?: SyncTaskResult.PermanentFailure("Update failed (${response.code()})")
         }
+    }
+
+    /**
+     * Phase D CRDT sync path: pushes binary Automerge state/changes to `POST /notes/{id}/crdt/sync`.
+     * Content conflicts are merged losslessly on the server (no 409 Conflict Copies);
+     * only 403 (access revoked) and 404 (deleted remotely) rescue local edits into a personal copy.
+     */
+    private suspend fun pushCrdtUpdate(userId: String, local: NoteEntity): SyncTaskResult {
+        val localCrdtBytes = ensureLocalCrdtBytes(local)
+        val request = NoteCrdtSyncRequest(
+            changesBase64 = Base64.getEncoder().encodeToString(localCrdtBytes)
+        )
+        val response = api.note.syncNoteCrdt(local.id, request)
+
+        return when {
+            response.isSuccessful -> {
+                val syncRes = response.payload()
+                val synced = mergeServerCrdtResponse(local, localCrdtBytes, syncRes.version, syncRes.serverDeltaBase64, syncRes.title, syncRes.content)
+                noteDao.insertNote(synced)
+                scheduler.apply(synced)
+                // Keep per-user tags synchronized alongside CRDT content updates (Option B)
+                runCatching {
+                    api.note.setNoteTags(local.id, SetNoteTagsRequest(resolveTagIds(userId, local)))
+                }
+                SyncTaskResult.Success
+            }
+
+            response.code() == 404 -> rescueNoteAsCopy(
+                userId = userId,
+                local = local,
+                eventFactory = { originalId, copyId, title ->
+                    SyncEvent.NoteRestoredAsCopy(originalId, copyId, title)
+                }
+            )
+
+            response.code() == 403 -> rescueNoteAsCopy(
+                userId = userId,
+                local = local,
+                eventFactory = { originalId, copyId, title ->
+                    SyncEvent.NoteAccessRevokedCopyCreated(originalId, copyId, title)
+                }
+            )
+
+            else -> classifyError(response) ?: SyncTaskResult.PermanentFailure("CRDT sync failed (${response.code()})")
+        }
+    }
+
+    private fun ensureLocalCrdtBytes(local: NoteEntity): ByteArray {
+        val existing = local.crdtState
+        if (existing != null && existing.isNotEmpty()) {
+            return existing
+        }
+        val contentDoc = NoteContentDocument(
+            version = 2,
+            titleSpans = loadTitleSpans(local.content),
+            blocks = loadNoteContent(local.content)
+        )
+        return NoteCrdtDocument.fromContentDocument(
+            title = local.title,
+            contentDocument = contentDoc,
+            titleStyle = local.titleStyle,
+            contentStyle = local.contentStyle,
+            backgroundColor = local.backgroundColor
+        ).use { it.save() }
+    }
+
+    internal fun mergeServerCrdtResponse(
+        local: NoteEntity,
+        localCrdtBytes: ByteArray,
+        serverVersion: Long,
+        serverDeltaBase64: String?,
+        fallbackTitle: String?,
+        fallbackContent: String?
+    ): NoteEntity {
+        val serverBytes = serverDeltaBase64
+            ?.takeIf { it.isNotBlank() }
+            ?.let { encoded -> runCatching { Base64.getDecoder().decode(encoded.trim()) }.getOrNull() }
+
+        if (serverBytes != null && serverBytes.isNotEmpty()) {
+            return NoteCrdtDocument.load(localCrdtBytes).use { doc ->
+                val projection = doc.applyRemoteDelta(serverBytes)
+                val mergedBytes = doc.save()
+                val projectedContent = saveNoteContent(projection.blocks, projection.titleSpans)
+                local.copy(
+                    title = projection.title,
+                    titleStyle = projection.titleStyle,
+                    content = projectedContent,
+                    contentStyle = projection.contentStyle,
+                    backgroundColor = projection.backgroundColor,
+                    serverVersion = serverVersion,
+                    syncState = SyncState.SYNCED,
+                    updatedAtLocal = System.currentTimeMillis(),
+                    isConflictCopy = false,
+                    crdtState = mergedBytes
+                )
+            }
+        }
+
+        return local.copy(
+            title = fallbackTitle ?: local.title,
+            content = fallbackContent ?: local.content,
+            serverVersion = serverVersion,
+            syncState = SyncState.SYNCED,
+            updatedAtLocal = System.currentTimeMillis(),
+            isConflictCopy = false,
+            crdtState = localCrdtBytes
+        )
     }
 
     private suspend fun handleVersionConflict(
@@ -582,7 +711,11 @@ class NoteSyncHandler @Inject constructor(
 
     private fun NoteTextStyle.toDto() = NoteTextStyleDto(fontSize, bold, italic, underline)
 
-    private fun NoteDto.toEntity(uid: String, isConflictCopy: Boolean) = NoteEntity(
+    private fun NoteDto.toEntity(
+        uid: String,
+        isConflictCopy: Boolean,
+        crdtState: ByteArray? = null
+    ) = NoteEntity(
         id = requireNotNull(id) { "NoteDto missing id" },
         userId = uid,
         ownerId = createdBy ?: uid,
@@ -610,6 +743,7 @@ class NoteSyncHandler @Inject constructor(
         serverVersion = version,
         syncState = SyncState.SYNCED,
         updatedAtLocal = System.currentTimeMillis(),
-        isConflictCopy = isConflictCopy
+        isConflictCopy = isConflictCopy,
+        crdtState = crdtState
     )
 }
