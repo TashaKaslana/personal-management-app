@@ -57,12 +57,14 @@ public class NoteCrdtProjector {
     public static final String KEY_HEADING = "heading";
     public static final String KEY_CHECKED = "checked";
     public static final String KEY_URI = "uri";
+    public static final String KEY_DURATION_MS = "durationMs";
     public static final String KEY_PANEL_TYPE = "panelType";
 
     // Block type discriminators
     public static final String TYPE_TEXT = "Text";
     public static final String TYPE_CHECKBOX = "Checkbox";
     public static final String TYPE_IMAGE = "Image";
+    public static final String TYPE_AUDIO = "Audio";
     public static final String TYPE_MODEL_BOX = "ModelBox";
 
     // Peritext mark names
@@ -186,6 +188,11 @@ public class NoteCrdtProjector {
                 tx.set(blockObj, KEY_CHECKED, boolField(node, "checked", false));
             }
             case TYPE_IMAGE -> tx.set(blockObj, KEY_URI, nonNull(stringField(node, "uri")));
+            case TYPE_AUDIO -> {
+                tx.set(blockObj, KEY_URI, nonNull(stringField(node, "uri")));
+                tx.set(blockObj, KEY_DURATION_MS, (double) longField(node, "durationMs", 0L));
+                tx.set(blockObj, KEY_TITLE, nonNull(stringField(node, "title")));
+            }
             case TYPE_MODEL_BOX -> {
                 ObjectId textObj = tx.set(blockObj, KEY_TEXT, ObjectType.TEXT);
                 writeTextAndSpans(tx, textObj, nonNull(stringField(node, "title")), node.get("titleSpans"));
@@ -285,6 +292,11 @@ public class NoteCrdtProjector {
                 node.set("spans", ts.spansArray());
             }
             case TYPE_IMAGE -> node.put("uri", readString(read, blockObj, KEY_URI, ""));
+            case TYPE_AUDIO -> {
+                node.put("uri", readString(read, blockObj, KEY_URI, ""));
+                node.put("durationMs", readLong(read, blockObj, KEY_DURATION_MS, 0L));
+                node.put("title", readString(read, blockObj, KEY_TITLE, ""));
+            }
             case TYPE_MODEL_BOX -> {
                 TextAndSpans ts = readTextAndSpans(read, blockObj, KEY_TEXT);
                 node.put("title", ts.text());
@@ -410,7 +422,7 @@ public class NoteCrdtProjector {
             return new BlockJson(flatType, entry);
         }
         // Support legacy wrapped format {"Text": {...}}
-        for (String candidate : List.of(TYPE_TEXT, TYPE_CHECKBOX, TYPE_IMAGE, TYPE_MODEL_BOX)) {
+        for (String candidate : List.of(TYPE_TEXT, TYPE_CHECKBOX, TYPE_IMAGE, TYPE_AUDIO, TYPE_MODEL_BOX)) {
             JsonNode inner = entry.get(candidate);
             if (inner != null && inner.isObject()) {
                 return new BlockJson(candidate, inner);
@@ -422,6 +434,25 @@ public class NoteCrdtProjector {
     private String readString(Read read, ObjectId objId, String key, String fallback) {
         AmValue value = read.get(objId, key).orElse(null);
         return value instanceof AmValue.Str strVal ? strVal.getValue() : fallback;
+    }
+
+    private long readLong(Read read, ObjectId objId, String key, long fallback) {
+        AmValue value = read.get(objId, key).orElse(null);
+        if (value instanceof AmValue.F64 f64Val) {
+            return (long) f64Val.getValue();
+        }
+        if (value instanceof AmValue.Int intVal) {
+            return intVal.getValue();
+        }
+        if (value instanceof AmValue.UInt uIntVal) {
+            return uIntVal.getValue();
+        }
+        return fallback;
+    }
+
+    private long longField(JsonNode node, String field, long fallback) {
+        JsonNode value = node.get(field);
+        return value != null && value.isNumber() ? value.asLong() : fallback;
     }
 
     private String readNullableString(Read read, ObjectId objId, String key) {

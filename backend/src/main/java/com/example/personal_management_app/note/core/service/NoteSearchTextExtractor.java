@@ -28,7 +28,7 @@ import java.util.StringJoiner;
 @Component
 public class NoteSearchTextExtractor {
 
-    private static final Set<String> TEXT_BLOCK_TAGS = Set.of("Text", "Checkbox", "ModelBox");
+    private static final Set<String> TEXT_BLOCK_TAGS = Set.of("Text", "Checkbox", "Audio", "ModelBox");
 
     private final JsonMapper jsonMapper;
 
@@ -94,6 +94,7 @@ public class NoteSearchTextExtractor {
         switch (tag) {
             case "Text" -> appendNonBlank(joiner, stringValue(block, "text"));
             case "Checkbox" -> appendNonBlank(joiner, stringValue(block, "label"));
+            case "Audio" -> appendNonBlank(joiner, stringValue(block, "title"));
             case "ModelBox" -> {
                 appendNonBlank(joiner, stringValue(block, "title"));
                 JsonNode nested = block.get("blocks");

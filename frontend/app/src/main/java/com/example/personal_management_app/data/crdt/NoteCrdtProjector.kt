@@ -43,12 +43,14 @@ object NoteCrdtSchema {
     const val KEY_HEADING = "heading"
     const val KEY_CHECKED = "checked"
     const val KEY_URI = "uri"
+    const val KEY_DURATION_MS = "durationMs"
     const val KEY_PANEL_TYPE = "panelType"
 
     // Block type discriminators (match @SerialName on NoteBlock subclasses)
     const val TYPE_TEXT = "Text"
     const val TYPE_CHECKBOX = "Checkbox"
     const val TYPE_IMAGE = "Image"
+    const val TYPE_AUDIO = "Audio"
     const val TYPE_MODEL_BOX = "ModelBox"
 
     // Peritext mark names
@@ -138,6 +140,13 @@ object NoteCrdtProjector {
             is NoteBlock.Image -> {
                 tx.set(blockObj, NoteCrdtSchema.KEY_TYPE, NoteCrdtSchema.TYPE_IMAGE)
                 tx.set(blockObj, NoteCrdtSchema.KEY_URI, block.uri)
+            }
+
+            is NoteBlock.Audio -> {
+                tx.set(blockObj, NoteCrdtSchema.KEY_TYPE, NoteCrdtSchema.TYPE_AUDIO)
+                tx.set(blockObj, NoteCrdtSchema.KEY_URI, block.uri)
+                tx.set(blockObj, NoteCrdtSchema.KEY_DURATION_MS, block.durationMs.toDouble())
+                tx.set(blockObj, NoteCrdtSchema.KEY_TITLE, block.title)
             }
 
             is NoteBlock.ModelBox -> {
@@ -238,6 +247,18 @@ object NoteCrdtProjector {
                 NoteBlock.Image(
                     id = id,
                     uri = uri
+                )
+            }
+
+            NoteCrdtSchema.TYPE_AUDIO -> {
+                val uri = readString(read, blockObj, NoteCrdtSchema.KEY_URI) ?: ""
+                val durationMs = readLong(read, blockObj, NoteCrdtSchema.KEY_DURATION_MS) ?: 0L
+                val title = readString(read, blockObj, NoteCrdtSchema.KEY_TITLE) ?: ""
+                NoteBlock.Audio(
+                    id = id,
+                    uri = uri,
+                    durationMs = durationMs,
+                    title = title
                 )
             }
 
@@ -368,6 +389,15 @@ object NoteCrdtProjector {
 
     internal fun readString(read: Read, objId: ObjectId, key: String): String? {
         return (read.get(objId, key).orElse(null) as? AmValue.Str)?.value
+    }
+
+    private fun readLong(read: Read, objId: ObjectId, key: String): Long? {
+        return when (val v = read.get(objId, key).orElse(null)) {
+            is AmValue.F64 -> v.value.toLong()
+            is AmValue.Int -> v.value
+            is AmValue.UInt -> v.value
+            else -> null
+        }
     }
 
     private fun readNullableString(read: Read, objId: ObjectId, key: String): String? {

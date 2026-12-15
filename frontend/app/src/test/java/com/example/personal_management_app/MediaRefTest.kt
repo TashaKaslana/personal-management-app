@@ -2,6 +2,10 @@ package com.example.personal_management_app
 
 import com.example.personal_management_app.data.local.sync.SyncDomain
 import com.example.personal_management_app.data.media.MediaRef
+import com.example.personal_management_app.ui.components.note.NoteBlock
+import com.example.personal_management_app.ui.components.note.formatAudioDuration
+import com.example.personal_management_app.ui.components.note.loadNoteContent
+import com.example.personal_management_app.ui.components.note.saveNoteContent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -62,5 +66,24 @@ class MediaRefTest {
         assertEquals("m4a", MediaRef.extensionForMime("audio/mp4"))
         assertEquals("audio/mp4", MediaRef.mimeForExtension("m4a"))
         assertEquals("image/png", MediaRef.mimeForExtension("png"))
+    }
+
+    @Test
+    fun audioBlock_roundTripsThroughNoteContentJsonAndExtractsMediaId() {
+        val audioId = UUID.randomUUID().toString()
+        val ref = MediaRef.toMediaRef(audioId)
+        val audio = NoteBlock.Audio(
+            id = "aud1",
+            uri = ref,
+            durationMs = 65_000L,
+            title = "Voice memo"
+        )
+
+        val encoded = saveNoteContent(listOf(audio))
+        val decoded = loadNoteContent(encoded)
+
+        assertEquals(listOf(audio), decoded)
+        assertEquals(listOf(audioId), MediaRef.extractMediaIdsFromNote(null, encoded))
+        assertEquals("1:05", formatAudioDuration(65_000L))
     }
 }

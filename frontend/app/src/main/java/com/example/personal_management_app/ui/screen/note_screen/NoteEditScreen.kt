@@ -317,6 +317,7 @@ fun NoteEditScreen(
                     caretOverride = viewModel.caretOverride,
                     onTitleCompositionChanged = viewModel::onFieldCompositionChanged,
                     bodyContent = {
+                        val audioPlaybackState by viewModel.audioPlaybackState.collectAsStateWithLifecycle()
                         NoteRenderer(
                             blocks = viewModel.blocks,
                             textStyle = note.contentStyle.toCompose().copy(color = contentColor),
@@ -330,7 +331,10 @@ fun NoteEditScreen(
                             onPanelFocusConsumed = viewModel::consumePanelFocus,
                             readOnly = readOnly,
                             caretOverride = viewModel.caretOverride,
-                            onCompositionChanged = viewModel::onFieldCompositionChanged
+                            onCompositionChanged = viewModel::onFieldCompositionChanged,
+                            audioPlaybackState = audioPlaybackState,
+                            onToggleAudio = viewModel::toggleAudio,
+                            onSeekAudio = viewModel::seekAudio
                         )
                     }
                 )

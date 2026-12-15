@@ -596,6 +596,7 @@ class NoteCrdtDocument private constructor(
             is NoteBlock.Text -> NoteCrdtSchema.TYPE_TEXT
             is NoteBlock.Checkbox -> NoteCrdtSchema.TYPE_CHECKBOX
             is NoteBlock.Image -> NoteCrdtSchema.TYPE_IMAGE
+            is NoteBlock.Audio -> NoteCrdtSchema.TYPE_AUDIO
             is NoteBlock.ModelBox -> NoteCrdtSchema.TYPE_MODEL_BOX
         }
         if (currentType != targetType) {
@@ -625,6 +626,12 @@ class NoteCrdtDocument private constructor(
 
             is NoteBlock.Image -> {
                 tx.set(blockObj, NoteCrdtSchema.KEY_URI, block.uri)
+            }
+
+            is NoteBlock.Audio -> {
+                tx.set(blockObj, NoteCrdtSchema.KEY_URI, block.uri)
+                tx.set(blockObj, NoteCrdtSchema.KEY_DURATION_MS, block.durationMs.toDouble())
+                tx.set(blockObj, NoteCrdtSchema.KEY_TITLE, block.title)
             }
 
             is NoteBlock.ModelBox -> {

@@ -1,5 +1,7 @@
 package com.example.personal_management_app.ui.components.note
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material3.AlertDialog
@@ -33,19 +36,27 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
+import androidx.core.content.ContextCompat
+import com.example.personal_management_app.data.media.NoteAudioRecorder
 import com.example.personal_management_app.viewmodel.NoteEditViewModel
+import kotlinx.coroutines.delay
+import java.io.File
 
 @Composable
 fun NoteCardActionsBottom(    viewModel: NoteEditViewModel? = null,
@@ -263,11 +274,22 @@ fun NoteCardAddingAction(
     setIsExpanded: (Boolean) -> Unit,
     viewModel: NoteEditViewModel? = null,
 ) {
+    val context = LocalContext.current
+    var showAudioRecordDialog by remember { mutableStateOf(false) }
+
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             viewModel?.addImageFromUri(uri)
+        }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            showAudioRecordDialog = true
         }
     }
 
@@ -296,6 +318,23 @@ fun NoteCardAddingAction(
         )
         NoteMenuSeparator()
         NoteDropdownItem(
+            label = "Record Audio",
+            icon = Icons.Filled.Mic,
+            onClick = {
+                setIsExpanded(false)
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    showAudioRecordDialog = true
+                } else {
+                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+        )
+        NoteMenuSeparator()
+        NoteDropdownItem(
             label = "Panel",
             icon = Icons.Filled.Dashboard,
             onClick = {
@@ -304,6 +343,94 @@ fun NoteCardAddingAction(
             }
         )
     }
+
+    if (showAudioRecordDialog) {
+        AudioRecordingDialog(
+            onDismiss = { showAudioRecordDialog = false },
+            onRecorded = { file, durationMs ->
+                showAudioRecordDialog = false
+                viewModel?.addRecordedAudio(file, durationMs)
+            }
+        )
+    }
+}
+
+@Composable
+private fun AudioRecordingDialog(
+    onDismiss: () -> Unit,
+    onRecorded: (File, Long) -> Unit
+) {
+    val context = LocalContext.current
+    val recorder = remember { NoteAudioRecorder(context) }
+    var elapsedMs by remember { mutableLongStateOf(0L) }
+    var started by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        started = recorder.start()
+        onDispose {
+            if (recorder.isRecording) {
+                recorder.cancel()
+            }
+        }
+    }
+
+    LaunchedEffect(started) {
+        if (!started) return@LaunchedEffect
+        val start = System.currentTimeMillis()
+        while (recorder.isRecording) {
+            elapsedMs = System.currentTimeMillis() - start
+            delay(250L)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = {
+            recorder.cancel()
+            onDismiss()
+        },
+        title = { Text("Ghi âm") },
+        text = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Mic,
+                    contentDescription = null,
+                    tint = Color.Red,
+                    modifier = Modifier.size(36.dp)
+                )
+                Text(
+                    text = if (started) formatAudioDuration(elapsedMs) else "Không thể khởi động micro",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = started,
+                onClick = {
+                    val result = recorder.stop()
+                    if (result != null) {
+                        onRecorded(result.file, result.durationMs)
+                    } else {
+                        onDismiss()
+                    }
+                }
+            ) {
+                Text("Lưu")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                recorder.cancel()
+                onDismiss()
+            }) {
+                Text("Hủy")
+            }
+        }
+    )
 }
 
 @Composable

@@ -245,6 +245,22 @@ class NoteSyncHandler @Inject constructor(
                             block
                         }
                     }
+                    is NoteBlock.Audio -> {
+                        if (isLegacyLocalFilePath(block.uri)) {
+                            val file = resolveLegacyFile(block.uri)
+                            val ref = file?.let {
+                                mediaRepo.stageAudioFile(it, note.id)
+                            }
+                            if (ref != null) {
+                                blocksChanged = true
+                                block.copy(uri = ref)
+                            } else {
+                                block
+                            }
+                        } else {
+                            block
+                        }
+                    }
                     is NoteBlock.ModelBox -> {
                         var panelBg = block.backgroundColor
                         val panelImageUri = panelBg?.toNoteImageUri()
