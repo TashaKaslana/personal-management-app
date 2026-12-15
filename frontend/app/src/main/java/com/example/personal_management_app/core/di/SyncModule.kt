@@ -2,8 +2,10 @@ package com.example.personal_management_app.core.di
 
 import com.example.personal_management_app.core.network.AndroidConnectivityObserver
 import com.example.personal_management_app.core.network.ConnectivityObserver
+import com.example.personal_management_app.data.sync.BackendMaintenanceStatusChecker
 import com.example.personal_management_app.data.sync.DomainSyncHandler
 import com.example.personal_management_app.data.sync.FeedbackSyncHandler
+import com.example.personal_management_app.data.sync.MaintenanceStatusChecker
 import com.example.personal_management_app.data.sync.MediaSyncHandler
 import com.example.personal_management_app.data.sync.NoteSyncHandler
 import com.example.personal_management_app.data.sync.SettingSyncHandler
@@ -33,6 +35,12 @@ abstract class SyncModule {
     abstract fun bindSyncScheduler(
         impl: WorkManagerSyncScheduler
     ): SyncScheduler
+
+    @Binds
+    @Singleton
+    abstract fun bindMaintenanceStatusChecker(
+        impl: BackendMaintenanceStatusChecker
+    ): MaintenanceStatusChecker
 
     @Binds
     @IntoSet

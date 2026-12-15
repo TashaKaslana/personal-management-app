@@ -327,6 +327,15 @@ data class FeedbackDto(
 )
 
 @Serializable
+data class MaintenanceStatusDto(
+    val enabled: Boolean = false,
+    val message: String? = null,
+    val estimatedEndAt: String? = null,
+    val updatedAt: String? = null,
+    val updatedBy: String? = null,
+)
+
+@Serializable
 data class ApiResponse<T>(
     val success: Boolean,
     val message: String? = null,
