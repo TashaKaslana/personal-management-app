@@ -9,6 +9,7 @@ import com.example.personal_management_app.data.local.AppDatabase
 import com.example.personal_management_app.data.local.dao.FeedbackDao
 import com.example.personal_management_app.data.local.dao.LocalMediaDao
 import com.example.personal_management_app.data.local.dao.NoteDao
+import com.example.personal_management_app.data.local.dao.NotificationDao
 import com.example.personal_management_app.data.local.dao.TagDao
 import com.example.personal_management_app.data.local.dao.UserDao
 import com.example.personal_management_app.data.local.sync.SyncQueueDao
@@ -59,6 +60,35 @@ object DatabaseModule {
         }
     }
 
+    val MIGRATION_9_10 = object : Migration(9, 10) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS notifications (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    userId TEXT NOT NULL,
+                    actorId TEXT,
+                    type TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    referenceType TEXT,
+                    referenceId TEXT,
+                    payloadJson TEXT NOT NULL DEFAULT '{}',
+                    actionStatus TEXT,
+                    isRead INTEGER NOT NULL DEFAULT 0,
+                    readAt INTEGER,
+                    createdAt INTEGER NOT NULL,
+                    syncState TEXT NOT NULL DEFAULT 'SYNCED'
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_notifications_userId_createdAt ON notifications (userId, createdAt)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_notifications_userId_isRead ON notifications (userId, isRead)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_notifications_referenceType_referenceId ON notifications (referenceType, referenceId)")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideAppDatabase(
@@ -71,7 +101,7 @@ object DatabaseModule {
         )
             .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
             .allowMainThreadQueries()
-            .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+            .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
             .fallbackToDestructiveMigration()
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
@@ -116,4 +146,7 @@ object DatabaseModule {
 
     @Provides
     fun provideLocalMediaDao(database: AppDatabase): LocalMediaDao = database.localMediaDao()
+
+    @Provides
+    fun provideNotificationDao(database: AppDatabase): NotificationDao = database.notificationDao()
 }
