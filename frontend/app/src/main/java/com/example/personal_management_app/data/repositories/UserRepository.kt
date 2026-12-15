@@ -166,7 +166,12 @@ class UserRepository @Inject constructor(
         }
 
         if (found) {
-            syncEngine.onTaskEnqueued(setOf(SyncDomain.USER))
+            val domains = if (avatarPath != null && MediaRef.isMediaRef(avatarPath)) {
+                setOf(SyncDomain.MEDIA, SyncDomain.USER)
+            } else {
+                setOf(SyncDomain.USER)
+            }
+            syncEngine.onTaskEnqueued(domains)
         }
         return found
     }

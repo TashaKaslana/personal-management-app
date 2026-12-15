@@ -1,6 +1,7 @@
 package com.example.personal_management_app.data.sync
 
 import com.example.personal_management_app.data.local.AppDatabase
+import com.example.personal_management_app.data.local.entities.MediaUploadState
 import com.example.personal_management_app.data.local.entities.UserEntity
 import com.example.personal_management_app.data.local.sync.SyncDomain
 import com.example.personal_management_app.data.local.sync.SyncOperation
@@ -29,6 +30,7 @@ class UserSyncHandler @Inject constructor(
     override val domain: SyncDomain = SyncDomain.USER
 
     private val userDao = db.userDao()
+    private val localMediaDao = db.localMediaDao()
     private val syncQueueDao = db.syncQueueDao()
 
     override suspend fun pushTask(userId: String, task: SyncQueueEntity): SyncTaskResult {
@@ -53,6 +55,20 @@ class UserSyncHandler @Inject constructor(
         val shouldSyncAvatar = (local.avatar == null || MediaRef.isMediaRef(local.avatar)) &&
             local.avatar != updatedDto.avatarUrl
         if (shouldSyncAvatar) {
+            val mediaId = MediaRef.extractMediaId(local.avatar)
+            if (mediaId != null) {
+                val localMedia = localMediaDao.getById(mediaId)
+                if (localMedia != null && localMedia.uploadState in setOf(
+                        MediaUploadState.PENDING_UPLOAD,
+                        MediaUploadState.UPLOADING
+                    )
+                ) {
+                    return SyncTaskResult.RetryableError("Waiting for avatar media $mediaId upload to finish")
+                }
+                if (localMedia != null && localMedia.uploadState == MediaUploadState.FAILED) {
+                    return SyncTaskResult.PermanentFailure("Avatar media $mediaId upload failed")
+                }
+            }
             val avatarResponse = api.user.updateUserAvatar(
                 userId,
                 UpdateAvatarRequest(avatarUrl = local.avatar)

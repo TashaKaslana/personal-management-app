@@ -66,7 +66,8 @@ class MediaRepository @Inject constructor(
     suspend fun stageImage(
         sourceUri: Uri,
         scope: String,
-        noteId: String? = null
+        noteId: String? = null,
+        triggerSync: Boolean = true
     ): String? = withContext(Dispatchers.IO) {
         val userId = sessionManager.sessionState.value?.userId ?: return@withContext null
         val mediaId = UUID.randomUUID().toString()
@@ -85,7 +86,8 @@ class MediaRepository @Inject constructor(
             noteId = noteId,
             scope = scope,
             mimeType = "image/jpeg",
-            file = target
+            file = target,
+            triggerSync = triggerSync
         )
         MediaRef.toMediaRef(mediaId)
     }
@@ -322,7 +324,8 @@ class MediaRepository @Inject constructor(
         noteId: String?,
         scope: String,
         mimeType: String,
-        file: File
+        file: File,
+        triggerSync: Boolean = true
     ) {
         val now = System.currentTimeMillis()
         db.runInTransaction {
@@ -349,15 +352,19 @@ class MediaRepository @Inject constructor(
                 now = now
             )
         }
-        syncEngine.onTaskEnqueued(setOf(SyncDomain.MEDIA))
+        if (triggerSync) {
+            syncEngine.onTaskEnqueued(setOf(SyncDomain.MEDIA))
+        }
     }
 
     private fun decodeAndCompressImage(sourceUri: Uri, target: File, maxDimension: Int): Boolean {
         return runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+            val boundsStream = context.contentResolver.openInputStream(sourceUri)
+                ?: return@runCatching false
+            boundsStream.use { input ->
                 BitmapFactory.decodeStream(input, null, bounds)
-            } ?: return@runCatching false
+            }
 
             val width = bounds.outWidth
             val height = bounds.outHeight
