@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import com.example.personal_management_app.core.responses.RestApiResponse;
 import com.example.personal_management_app.user.core.dtos.ChangePasswordRequest;
 import com.example.personal_management_app.user.core.dtos.CreateUserRequest;
+import com.example.personal_management_app.user.core.dtos.UpdateAvatarRequest;
 import com.example.personal_management_app.user.core.dtos.UpdateUserRequest;
 import com.example.personal_management_app.user.core.dtos.UserDto;
 import com.example.personal_management_app.user.core.service.UserPermissionService;
@@ -103,6 +104,14 @@ public class UserController {
     public ResponseEntity<RestApiResponse<UserDto>> updateUser(@PathVariable UUID id, @Valid @RequestBody UpdateUserRequest request) {
         UserDto updatedUser = userService.updateUser(id, request);
         return RestApiResponse.success(updatedUser, "User updated successfully");
+    }
+
+    @PutMapping("/{id}/avatar")
+    public ResponseEntity<RestApiResponse<UserDto>> updateUserAvatar(
+            @PathVariable UUID id,
+            @RequestBody UpdateAvatarRequest request) {
+        UserDto updatedUser = userService.updateAvatar(id, request != null ? request.avatarUrl() : null);
+        return RestApiResponse.success(updatedUser, "Avatar updated successfully");
     }
 
     @PutMapping("/{id}/password")

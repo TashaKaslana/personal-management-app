@@ -6,10 +6,17 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 //import com.example.personal_management_app.log.auditlog.annotations.AuditLog;
 //import com.example.personal_management_app.log.auditlog.enums.AuditAction;
+import com.example.personal_management_app.core.security.CurrentUserProvider;
+import com.example.personal_management_app.media.core.exception.MediaAccessDeniedException;
+import com.example.personal_management_app.media.core.exception.MediaDomainException;
+import com.example.personal_management_app.media.core.service.MediaService;
 import com.example.personal_management_app.user.core.dtos.CreateUserRequest;
 import com.example.personal_management_app.user.core.dtos.UpdateUserRequest;
 import com.example.personal_management_app.user.core.dtos.UserDto;
+import com.example.personal_management_app.user.core.enums.UserError;
 import com.example.personal_management_app.user.core.exception.IncorrectPasswordException;
+import com.example.personal_management_app.user.core.exception.UserAccessDeniedException;
+import com.example.personal_management_app.user.core.exception.UserDomainException;
 import com.example.personal_management_app.user.core.exception.UserEmailExistsException;
 import com.example.personal_management_app.user.core.exception.UserNotFoundException;
 import com.example.personal_management_app.user.core.exception.UserUsernameExistsException;
@@ -40,6 +47,8 @@ public class UserService {
     private final RoleService roleService;
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
+    private final CurrentUserProvider currentUserProvider;
+    private final MediaService mediaService;
 
     /**
      * Create a new user using DTO
@@ -218,6 +227,50 @@ public class UserService {
      */
     public long count() {
         return userRepository.count();
+    }
+
+    /**
+     * Update or clear the authenticated user's avatar URL.
+     * Supports clearing (null/blank) or referencing a confirmed AVATAR media asset (media://&lt;uuid&gt;).
+     */
+    @Transactional
+    public UserDto updateAvatar(UUID id, String avatarUrl) {
+        UUID actorId = currentUserProvider.getCurrentUserId()
+                .orElseThrow(() -> new UserAccessDeniedException("Authentication is required"));
+        if (!actorId.equals(id)) {
+            throw new UserAccessDeniedException("You can only update your own avatar");
+        }
+
+        User user = userRepository.findById(id)
+                .orElseThrow(() -> new UserNotFoundException(id.toString()));
+
+        String normalized = (avatarUrl == null || avatarUrl.isBlank()) ? null : avatarUrl.trim();
+        UUID newMediaId = null;
+        if (normalized != null) {
+            newMediaId = mediaService.parseMediaRef(normalized)
+                    .orElseThrow(() -> new UserDomainException(
+                            UserError.USER_INVALID_AVATAR,
+                            "avatarUrl must be a valid media://<uuid> reference or null"
+                    ));
+            try {
+                mediaService.requireReadyAvatarOwnedBy(newMediaId, actorId);
+            } catch (MediaAccessDeniedException ex) {
+                throw new UserAccessDeniedException(ex.getMessage());
+            } catch (MediaDomainException ex) {
+                throw new UserDomainException(UserError.USER_INVALID_AVATAR, ex.getMessage());
+            }
+        }
+
+        String previousAvatar = user.getAvatarUrl();
+        user.setAvatarUrl(normalized);
+        User saved = userRepository.save(user);
+
+        UUID finalNewMediaId = newMediaId;
+        mediaService.parseMediaRef(previousAvatar)
+                .filter(previousId -> !previousId.equals(finalNewMediaId))
+                .ifPresent(previousId -> mediaService.markAvatarDeletedIfOwned(previousId, actorId));
+
+        return userMapper.toDto(saved);
     }
 
     /**
