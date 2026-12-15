@@ -1,5 +1,6 @@
 package com.example.personal_management_app.ui.components.help
 
+import com.example.personal_management_app.data.entities.FeedbackType
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -82,9 +83,9 @@ fun FeedbackBottomSheetContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf(
-                    Triple("Báo lỗi kỹ thuật", Icons.Outlined.BugReport, "Báo lỗi"),
-                    Triple("Đề xuất tính năng", Icons.Outlined.Lightbulb, "Đề xuất"),
-                    Triple("Góp ý giao diện", Icons.Outlined.Palette, "Giao diện")
+                    Triple(FeedbackType.BUG_REPORT.name, Icons.Outlined.BugReport, "Báo lỗi"),
+                    Triple(FeedbackType.FEATURE_REQUEST.name, Icons.Outlined.Lightbulb, "Đề xuất"),
+                    Triple(FeedbackType.UI_SUGGESTION.name, Icons.Outlined.Palette, "Giao diện")
                 ).forEach { (type, icon, label) ->
                     val isSelected = feedbackType == type
                     FilterChip(
