@@ -71,14 +71,12 @@ public class UserController {
     }
 
     @GetMapping("/email/{email}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'MODERATION')")
     public ResponseEntity<RestApiResponse<UserDto>> getUserByEmail(@PathVariable String email) {
         UserDto user = userService.findByEmail(email);
         return RestApiResponse.success(user, "User retrieved successfully");
     }
 
     @GetMapping("/username/{username}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'MODERATION')")
     public ResponseEntity<RestApiResponse<UserDto>> getUserByUsername(@PathVariable String username) {
         UserDto user = userService.findByUsername(username);
         return RestApiResponse.success(user, "User retrieved successfully");

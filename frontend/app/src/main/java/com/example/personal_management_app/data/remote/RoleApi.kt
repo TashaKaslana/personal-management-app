@@ -50,8 +50,11 @@ interface RoleApi {
     @GET("roles/admin")
     suspend fun getAdminRole(): Response<ApiResponse<RoleDto>>
 
-    @GET("roles/owner")
-    suspend fun getOwnerRole(): Response<ApiResponse<RoleDto>>
+    @GET("roles/super-admin")
+    suspend fun getSuperAdminRole(): Response<ApiResponse<RoleDto>>
+
+    @GET("roles/moderation")
+    suspend fun getModerationRole(): Response<ApiResponse<RoleDto>>
 
     @PUT("roles/{id}")
     suspend fun updateRole(
