@@ -56,7 +56,8 @@ fun NoteCollaboratorSheet(
     onInvite: (emailOrUsername: String, role: String) -> Unit,
     onChangeRole: (userId: String, role: String) -> Unit,
     onRemove: (userId: String) -> Unit,
-    onLeaveNote: (() -> Unit)? = null
+    onLeaveNote: (() -> Unit)? = null,
+    ownerName: String? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var identifier by remember { mutableStateOf("") }
@@ -146,6 +147,14 @@ fun NoteCollaboratorSheet(
             }
 
             HorizontalDivider()
+
+            if (!ownerName.isNullOrBlank()) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(ownerName, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text("Chủ sở hữu", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
+                HorizontalDivider()
+            }
 
             if (isLoading && collaborators.isEmpty()) {
                 Row(

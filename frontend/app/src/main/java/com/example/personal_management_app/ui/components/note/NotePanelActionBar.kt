@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.BorderOuter
@@ -415,19 +416,20 @@ fun PanelTagPickerDialog(
     allTags: List<TagEntity>,
     selectedTags: List<String>,
     onToggleTag: (String) -> Unit,
+    onCreateTag: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    var newTagName by remember(panelName) { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Nhãn cho \"$panelName\"") },
         text = {
-            if (allTags.isEmpty()) {
-                Text(
-                    text = "Bạn chưa có nhãn nào. Hãy tạo nhãn ở mục Nhãn trước.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(value = newTagName, onValueChange = { newTagName = it }, label = { Text("Tạo nhãn mới") }, singleLine = true, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { if (newTagName.isNotBlank()) { onCreateTag(newTagName.trim()); newTagName = "" } }, enabled = newTagName.isNotBlank()) { Icon(Icons.Filled.Add, contentDescription = "Tạo nhãn") }
+                }
+                if (allTags.isNotEmpty()) {
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
@@ -456,17 +458,11 @@ fun PanelTagPickerDialog(
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.weight(1f)
                             )
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = "Đã chọn",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                            if (selected) TextButton(onClick = { onToggleTag(tag.name) }) { Text("Bỏ") }
                         }
                     }
                 }
+                } else Text("Chưa có nhãn nào.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = {
