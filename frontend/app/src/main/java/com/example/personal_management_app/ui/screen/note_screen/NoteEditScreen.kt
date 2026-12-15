@@ -385,7 +385,9 @@ fun NoteEditScreen(
                 }
 
                 NoteCardTextEditor(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
                     note = note,
                     onTitleUpdate = { title, start, end ->
                         viewModel.updateTitle(title, start, end)
@@ -477,6 +479,13 @@ fun NoteEditScreen(
                         allTags = tags,
                         selectedTags = selectedPanelTags,
                         onToggleTag = { tagName -> viewModel.togglePanelTag(targetPanel.id, tagName) },
+                        onCreateTag = { name ->
+                            saveScope.launch {
+                                val error = tagViewModel.save(null, name, com.example.personal_management_app.data.entities.tagColors.first())
+                                if (error == null) viewModel.togglePanelTag(targetPanel.id, name)
+                                else Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
+                            }
+                        },
                         onDismiss = { panelForTags = null }
                     )
                 }
@@ -586,7 +595,8 @@ fun NoteEditScreen(
                 }
             } else {
                 null
-            }
+            },
+            ownerName = viewModel.ownerDisplayName ?: if (note.isOwner) "Bạn" else "Chủ sở hữu"
         )
     }
 

@@ -161,8 +161,14 @@ class NoteEditViewModel @Inject constructor(
     var collaboratorError by mutableStateOf<String?>(null)
         private set
 
+    var ownerDisplayName by mutableStateOf<String?>(null)
+        private set
+
     fun loadCollaborators() {
         val current = note ?: return
+        ownerDisplayName = userRepository.getProfile(current.ownerId)?.let { profile ->
+            profile.name.takeIf(String::isNotBlank) ?: profile.username.takeIf(String::isNotBlank)
+        }
         viewModelScope.launch {
             collaboratorsLoading = true
             collaboratorError = null

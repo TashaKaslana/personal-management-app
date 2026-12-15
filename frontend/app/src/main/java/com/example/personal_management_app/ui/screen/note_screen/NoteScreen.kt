@@ -4,6 +4,8 @@ import android.content.ContentValues.TAG
 import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -24,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -35,6 +39,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,7 +74,7 @@ import com.example.personal_management_app.ui.layouts.MainLayout
 import com.example.personal_management_app.viewmodel.NoteViewModel
 import com.example.personal_management_app.viewmodel.TagViewModel
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun NoteScreen(
     modifier: Modifier = Modifier,
@@ -335,17 +340,13 @@ fun NoteScreen(
                         ) {
                             items(notesList, key = { it.id }) { note ->
                                 val contentColor = noteContentColor(note.backgroundColor)
-                                NoteThemedSurface(
-                                    background = note.backgroundColor,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    onClick = {
-                                        Log.d(TAG, "NoteScreen: ${note.id}")
-                                        navController.navigate("notes/${note.id}/edit")
-                                    }
-                                ) {
+                                var menuExpanded by remember(note.id) { mutableStateOf(false) }
+                                Box {
+                                NoteThemedSurface(background = note.backgroundColor, modifier = Modifier.fillMaxWidth()) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .combinedClickable(onClick = { Log.d(TAG, "NoteScreen: ${note.id}"); navController.navigate("notes/${note.id}/edit") }, onLongClick = { menuExpanded = true })
                                             .padding(14.dp)
                                     ) {
                                         Text(
@@ -392,6 +393,12 @@ fun NoteScreen(
                                             modifier = Modifier.padding(top = 6.dp)
                                         )
                                     }
+                                }
+                                androidx.compose.material3.DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                                    DropdownMenuItem(text = { Text(if (note.isPinned) "Bỏ ghim" else "Ghim") }, leadingIcon = { Icon(Icons.Filled.PushPin, null) }, onClick = { viewModel.pinNote(note.id, !note.isPinned); menuExpanded = false })
+                                    DropdownMenuItem(text = { Text("Sao chép") }, leadingIcon = { Icon(Icons.Filled.ContentCopy, null) }, onClick = { viewModel.duplicateNote(note); menuExpanded = false })
+                                    if (note.accessRole.equals("OWNER", true)) DropdownMenuItem(text = { Text("Xóa") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, onClick = { viewModel.deleteNote(note.id); menuExpanded = false })
+                                }
                                 }
                             }
                         }

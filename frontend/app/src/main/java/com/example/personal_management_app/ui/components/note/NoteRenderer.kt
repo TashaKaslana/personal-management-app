@@ -40,9 +40,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -865,6 +870,7 @@ private fun NoteImageBlock(
     uri: String,
     maxHeight: Dp = 240.dp
 ) {
+    var showImagePreview by remember(uri) { mutableStateOf(false) }
     if (uri.isBlank()) {
         Text(
             text = "Image",
@@ -879,7 +885,8 @@ private fun NoteImageBlock(
         contentScale = ContentScale.Fit,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = maxHeight),
+            .heightIn(max = maxHeight)
+            .clickable { showImagePreview = true },
         loading = {
             Box(
                 modifier = Modifier
@@ -906,6 +913,20 @@ private fun NoteImageBlock(
             }
         }
     )
+    if (showImagePreview) {
+        AlertDialog(
+            onDismissRequest = { showImagePreview = false },
+            text = {
+                SubcomposeAsyncImage(
+                    model = uri,
+                    contentDescription = "Note image enlarged",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp)
+                )
+            },
+            confirmButton = { TextButton(onClick = { showImagePreview = false }) { Text("Đóng") } }
+        )
+    }
 }
 
 

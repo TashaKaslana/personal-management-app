@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.UUID
 import javax.inject.Inject
 
 data class PinnedPanelItem(
@@ -222,6 +223,18 @@ class NoteViewModel @Inject constructor(
     fun deleteNote(noteId: String) {
         viewModelScope.launch {
             repository.delete(noteId)
+            loadNotes()
+        }
+    }
+
+    fun pinNote(noteId: String, pinned: Boolean) {
+        repository.pin(noteId, pinned)
+        loadNotes()
+    }
+
+    fun duplicateNote(note: NoteEntity) {
+        viewModelScope.launch {
+            repository.insert(note.copy(id = UUID.randomUUID().toString(), title = "${note.title} (Bản sao)", isPinned = false, collaboratorCount = 0, ownerId = "", accessRole = "OWNER"))
             loadNotes()
         }
     }
