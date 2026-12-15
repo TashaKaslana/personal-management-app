@@ -14,7 +14,13 @@ interface LiveNoteSession {
     val crdtCheckpoints: SharedFlow<CrdtCheckpointPayload>
 
     fun start(noteId: String, myPresence: CollaboratorPresence, canPublish: Boolean)
-    fun updatePresence(focusedBlockId: String?, isTyping: Boolean)
+    fun updatePresence(
+        focusedBlockId: String?,
+        isTyping: Boolean,
+        focusTarget: String? = null,
+        selectionStart: Int? = null,
+        selectionEnd: Int? = null
+    )
     fun publishCrdtDelta(payload: CrdtDeltaPayload): Boolean
     fun publishCrdtSyncReq(payload: CrdtSyncReqPayload)
     fun publishCrdtSyncRes(payload: CrdtSyncResPayload): Boolean

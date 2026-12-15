@@ -214,7 +214,7 @@ private class AblyLiveNoteSession(
                     refreshPresenceList(ch, myPresence.userId)
                 }
 
-                ch.presence.enter(json.encodeToString(myPresence), null)
+                ch.presence.enter(json.encodeToString(currentPresence ?: myPresence), null)
                 refreshPresenceList(ch, myPresence.userId)
             } catch (ex: Exception) {
                 Log.w(TAG, "Failed to start live note session for $noteId", ex)
@@ -225,13 +225,25 @@ private class AblyLiveNoteSession(
         }
     }
 
-    override fun updatePresence(focusedBlockId: String?, isTyping: Boolean) {
+    override fun updatePresence(
+        focusedBlockId: String?,
+        isTyping: Boolean,
+        focusTarget: String?,
+        selectionStart: Int?,
+        selectionEnd: Int?
+    ) {
         val ch = channel ?: return
         val base = currentPresence ?: return
-        if (_connectionState.value != LiveConnectionState.CONNECTED) return
-        val updated = base.copy(focusedBlockId = focusedBlockId, isTyping = isTyping)
+        val updated = base.copy(
+            focusedBlockId = focusedBlockId,
+            isTyping = isTyping,
+            focusTarget = focusTarget,
+            selectionStart = selectionStart,
+            selectionEnd = selectionEnd
+        )
         if (updated == base) return
         currentPresence = updated
+        if (_connectionState.value != LiveConnectionState.CONNECTED) return
 
         scope.launch {
             runCatching {

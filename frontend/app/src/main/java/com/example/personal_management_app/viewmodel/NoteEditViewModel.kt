@@ -102,6 +102,8 @@ class NoteEditViewModel @Inject constructor(
     private var liveSessionCollectorsJob: Job? = null
     private var opPublishJob: Job? = null
     private var autoSaveJob: Job? = null
+    private var presencePublishJob: Job? = null
+    private var typingIdleJob: Job? = null
     private var currentServerVersion: Long? = noteId?.let { noteRepository.get(it)?.serverVersion }
     private var hasLocalDirtyEdits: Boolean = false
     private var applyingRemoteUpdate: Boolean = false
@@ -282,8 +284,13 @@ class NoteEditViewModel @Inject constructor(
 
     fun updateTitle(title: String, start: Int = title.length, end: Int = title.length) {
         val current = note ?: return
-        caret = NoteCaret(NoteStyleTarget.Title, current.id, start, end)
-        if (title == current.title) return
+        val nextCaret = NoteCaret(NoteStyleTarget.Title, current.id, start, end)
+        val caretChanged = nextCaret != caret
+        caret = nextCaret
+        if (title == current.title) {
+            if (caretChanged) schedulePresenceUpdate(isTyping = false)
+            return
+        }
         val engine = ensureCrdtEngine() ?: return
         val res = engine.applyTitleDiff(current.title, title)
         applyCrdtProjection(res.projection, markLocalDirty = true)
@@ -520,6 +527,7 @@ class NoteEditViewModel @Inject constructor(
         )
         insertAtCaret(checkbox, keepTrailingText = true)
         caret = NoteCaret(NoteStyleTarget.Checkbox, checkbox.id, 0, 0)
+        schedulePresenceUpdate(isTyping = false)
     }
 
     fun addImage(uri: String) {
@@ -594,12 +602,18 @@ class NoteEditViewModel @Inject constructor(
         insertAtCaret(panel, keepTrailingText = true)
         caret = NoteCaret(NoteStyleTarget.PanelTitle, panel.id, 0, 0)
         pendingPanelFocusId = panel.id
+        schedulePresenceUpdate(isTyping = false)
     }
 
     fun updateTextBlock(id: String, text: String, start: Int = text.length, end: Int = text.length) {
-        caret = NoteCaret(NoteStyleTarget.Text, id, start, end)
+        val nextCaret = NoteCaret(NoteStyleTarget.Text, id, start, end)
+        val caretChanged = nextCaret != caret
+        caret = nextCaret
         val current = allBlocks.filterIsInstance<NoteBlock.Text>().find { it.id == id } ?: return
-        if (current.text == text) return
+        if (current.text == text) {
+            if (caretChanged) schedulePresenceUpdate(isTyping = false)
+            return
+        }
         val engine = ensureCrdtEngine() ?: return
         val res = engine.applyTextDiff(id, current.text, text)
         applyCrdtProjection(res.projection, markLocalDirty = true)
@@ -612,18 +626,28 @@ class NoteEditViewModel @Inject constructor(
     }
 
     fun updateCheckboxLabel(id: String, label: String, start: Int = label.length, end: Int = label.length) {
-        caret = NoteCaret(NoteStyleTarget.Checkbox, id, start, end)
+        val nextCaret = NoteCaret(NoteStyleTarget.Checkbox, id, start, end)
+        val caretChanged = nextCaret != caret
+        caret = nextCaret
         val current = allBlocks.filterIsInstance<NoteBlock.Checkbox>().find { it.id == id } ?: return
-        if (current.label == label) return
+        if (current.label == label) {
+            if (caretChanged) schedulePresenceUpdate(isTyping = false)
+            return
+        }
         val engine = ensureCrdtEngine() ?: return
         val res = engine.applyTextDiff(id, current.label, label)
         applyCrdtProjection(res.projection, markLocalDirty = true)
     }
 
     fun updateModelTitle(id: String, title: String, start: Int = title.length, end: Int = title.length) {
-        caret = NoteCaret(NoteStyleTarget.PanelTitle, id, start, end)
+        val nextCaret = NoteCaret(NoteStyleTarget.PanelTitle, id, start, end)
+        val caretChanged = nextCaret != caret
+        caret = nextCaret
         val current = allBlocks.filterIsInstance<NoteBlock.ModelBox>().find { it.id == id } ?: return
-        if (current.title == title) return
+        if (current.title == title) {
+            if (caretChanged) schedulePresenceUpdate(isTyping = false)
+            return
+        }
         val engine = ensureCrdtEngine() ?: return
         val res = engine.applyTextDiff(id, current.title, title)
         applyCrdtProjection(res.projection, markLocalDirty = true)
@@ -822,6 +846,7 @@ class NoteEditViewModel @Inject constructor(
             result.caretOverride?.let { override ->
                 caretOverride = override
                 caret = caret.copy(start = override.start, end = override.end)
+                schedulePresenceUpdate(isTyping = false)
             }
         } finally {
             applyingRemoteUpdate = false
@@ -884,13 +909,17 @@ class NoteEditViewModel @Inject constructor(
             ?.trim()
             ?.takeIf { MediaRef.isMediaRef(it) || isRemoteUrl(it) }
 
+        val hasCursor = !current.isViewer && caret.target != NoteStyleTarget.None
         val myPresence = CollaboratorPresence(
             userId = session.userId,
             displayName = session.username.ifBlank { "User" },
             role = current.accessRole,
             avatarUrl = shareableAvatarUrl,
-            focusedBlockId = caret.blockId.ifBlank { null },
-            isTyping = false
+            focusedBlockId = if (hasCursor) caret.blockId.ifBlank { null } else null,
+            isTyping = false,
+            focusTarget = if (hasCursor) caret.target.name else null,
+            selectionStart = if (hasCursor) min(caret.start, caret.end) else null,
+            selectionEnd = if (hasCursor) max(caret.start, caret.end) else null
         )
         created.start(
             noteId = id,
@@ -906,6 +935,7 @@ class NoteEditViewModel @Inject constructor(
                     _liveConnectionState.value = state
                     if (state == LiveConnectionState.CONNECTED && prev != LiveConnectionState.CONNECTED) {
                         sendCrdtSyncRequest()
+                        publishCurrentPresence(isTyping = false)
                     }
                 }
             }
@@ -986,13 +1016,42 @@ class NoteEditViewModel @Inject constructor(
         _activeCollaborators.value = emptyList()
     }
 
+    private fun schedulePresenceUpdate(isTyping: Boolean) {
+        if (note?.isViewer == true) return
+        presencePublishJob?.cancel()
+        presencePublishJob = viewModelScope.launch {
+            delay(80L)
+            publishCurrentPresence(isTyping = isTyping)
+        }
+        if (isTyping) {
+            typingIdleJob?.cancel()
+            typingIdleJob = viewModelScope.launch {
+                delay(2000L)
+                publishCurrentPresence(isTyping = false)
+            }
+        }
+    }
+
+    private fun publishCurrentPresence(isTyping: Boolean) {
+        if (note?.isViewer == true) return
+        val currentCaret = caret
+        val hasCursor = currentCaret.target != NoteStyleTarget.None
+        liveSession?.updatePresence(
+            focusedBlockId = if (hasCursor) currentCaret.blockId.ifBlank { null } else null,
+            isTyping = isTyping,
+            focusTarget = if (hasCursor) currentCaret.target.name else null,
+            selectionStart = if (hasCursor) min(currentCaret.start, currentCaret.end) else null,
+            selectionEnd = if (hasCursor) max(currentCaret.start, currentCaret.end) else null
+        )
+    }
+
     private fun onLocalMutation() {
         hasLocalDirtyEdits = true
         val current = note ?: return
         val session = sessionManager.sessionState.value
         val baseVer = currentServerVersion
 
-        liveSession?.updatePresence(caret.blockId.ifBlank { null }, isTyping = true)
+        schedulePresenceUpdate(isTyping = true)
 
         if (noteId != null && baseVer != null && session != null && !current.isViewer) {
             opPublishJob?.cancel()
@@ -1007,7 +1066,7 @@ class NoteEditViewModel @Inject constructor(
             autoSaveJob = viewModelScope.launch {
                 delay(2000L)
                 saveDraft()
-                liveSession?.updatePresence(caret.blockId.ifBlank { null }, isTyping = false)
+                publishCurrentPresence(isTyping = false)
             }
         }
     }
@@ -1089,6 +1148,8 @@ class NoteEditViewModel @Inject constructor(
         audioPlayer.stop()
         opPublishJob?.cancel()
         autoSaveJob?.cancel()
+        presencePublishJob?.cancel()
+        typingIdleJob?.cancel()
         stopLiveSession()
         crdtEngine?.close()
         crdtEngine = null
