@@ -3,6 +3,7 @@ package com.example.personal_management_app.ui.components.note
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -225,8 +226,10 @@ fun NoteStyledField(
     selectionOverride: TextRange? = null,
     selectionOverrideRevision: Long = 0L,
     onCompositionChanged: (Boolean) -> Unit = {},
-    remoteCursors: List<RemoteCursor> = emptyList()
+    remoteCursors: List<RemoteCursor> = emptyList(),
+    focusRevision: Long = 0L
 ) {
+    var lastFocusRevision by remember(fieldKey) { mutableStateOf(0L) }
     var fieldValue by remember(fieldKey) {
         mutableStateOf(TextFieldValue(text, TextRange(text.length)))
     }
@@ -234,6 +237,15 @@ fun NoteStyledField(
     var lastReportedComposing by remember(fieldKey) { mutableStateOf(false) }
     var textLayoutResult by remember(fieldKey) { mutableStateOf<TextLayoutResult?>(null) }
     val textMeasurer = rememberTextMeasurer()
+
+    LaunchedEffect(focusRevision, text) {
+        if (!readOnly && focusRevision != 0L && focusRevision != lastFocusRevision && focusRequester != null) {
+            lastFocusRevision = focusRevision
+            focusRequester.requestFocus()
+            fieldValue = fieldValue.copy(selection = TextRange(text.length))
+            onEdit(text, text.length, text.length)
+        }
+    }
 
     val activeOverride = if (
         selectionOverride != null &&

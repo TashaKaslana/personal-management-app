@@ -479,6 +479,7 @@ fun NoteRenderer(
     textStyle: TextStyle,
     parentBackground: String,
     onTextChange: (String, String, Int, Int) -> Unit,
+    bodyFocusRevision: Long = 0L,
     onCheckboxChecked: (String, Boolean) -> Unit,
     onCheckboxLabelChange: (String, String, Int, Int) -> Unit,
     onModelTitleChange: (String, String, Int, Int) -> Unit,
@@ -518,6 +519,7 @@ fun NoteRenderer(
                     val blockCursors = remember(activeCollaborators, block.id) {
                         activeCollaborators.remoteCursorsFor(NoteStyleTarget.Text, block.id)
                     }
+                    val bodyFocusRequester = remember(block.id) { FocusRequester() }
                     NoteStyledField(
                         text = block.text,
                         spans = block.spans,
@@ -531,6 +533,8 @@ fun NoteRenderer(
                         selectionOverrideRevision = caretOverride?.revision ?: 0L,
                         onCompositionChanged = onCompositionChanged,
                         remoteCursors = blockCursors,
+                        focusRequester = bodyFocusRequester,
+                        focusRevision = bodyFocusRevision.takeIf { block.id == blocks.filterIsInstance<NoteBlock.Text>().lastOrNull()?.id } ?: 0L,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
