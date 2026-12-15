@@ -4,6 +4,7 @@ import com.example.personal_management_app.core.network.AndroidConnectivityObser
 import com.example.personal_management_app.core.network.ConnectivityObserver
 import com.example.personal_management_app.data.sync.DomainSyncHandler
 import com.example.personal_management_app.data.sync.FeedbackSyncHandler
+import com.example.personal_management_app.data.sync.MediaSyncHandler
 import com.example.personal_management_app.data.sync.NoteSyncHandler
 import com.example.personal_management_app.data.sync.SettingSyncHandler
 import com.example.personal_management_app.data.sync.SyncScheduler
@@ -43,6 +44,12 @@ abstract class SyncModule {
     @IntoSet
     abstract fun bindNoteSyncHandler(
         handler: NoteSyncHandler
+    ): DomainSyncHandler
+
+    @Binds
+    @IntoSet
+    abstract fun bindMediaSyncHandler(
+        handler: MediaSyncHandler
     ): DomainSyncHandler
 
     @Binds
