@@ -79,6 +79,11 @@ class NoteCrdtSyncIT {
         collaborationService.setCollaborator(noteId, editor, CollaboratorRole.EDITOR);
         collaborationService.setCollaborator(noteId, viewer, CollaboratorRole.VIEWER);
 
+        signIn(editor);
+        collaborationService.acceptInvitation(noteId);
+        signIn(viewer);
+        collaborationService.acceptInvitation(noteId);
+
         // Outsider cannot read state
         signIn(outsider);
         assertThatThrownBy(() -> noteCrdtService.getState(noteId))

@@ -32,7 +32,8 @@ public interface NoteRepository extends JpaRepository<Note, UUID> {
 
     String VISIBLE = "(s.createdBy = :actor or (s.deletedAt is null and exists "
             + "(select 1 from NoteCollaborator member "
-            + "where member.id.noteId = s.id and member.id.userId = :actor)))";
+            + "where member.id.noteId = s.id and member.id.userId = :actor "
+            + "and member.status = com.example.personal_management_app.note.collaboration.enums.CollaboratorStatus.ACCEPTED)))";
 
     @Query("select s from Note s where " + VISIBLE)
     Page<Note> findVisible(UUID actor, Pageable pageable);
@@ -140,4 +141,12 @@ public interface NoteRepository extends JpaRepository<Note, UUID> {
               AND s.id IN (SELECT nt.id.noteId FROM NoteTag nt WHERE nt.id.tagId = :tagId)
             """)
     long countActiveByTagId(@Param("actor") UUID actor, @Param("tagId") UUID tagId);
+
+    // --- Global Admin Counts ---
+
+    @Query("SELECT COUNT(s) FROM Note s WHERE s.deletedAt IS NULL")
+    long countAllActiveNotes();
+
+    @Query("SELECT COUNT(s) FROM Note s WHERE s.createdAt >= :since")
+    long countCreatedSince(@Param("since") OffsetDateTime since);
 }

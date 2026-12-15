@@ -33,4 +33,18 @@ public interface MediaAssetRepository extends JpaRepository<MediaAsset, UUID> {
     List<MediaAsset> findCleanupCandidates(@Param("deletedStatus") MediaStatus deletedStatus,
                                            @Param("avatarScope") MediaScope avatarScope,
                                            Pageable pageable);
+
+    @Query("""
+            SELECT COUNT(m) FROM MediaAsset m
+            WHERE m.status <> :deletedStatus
+              AND m.deletedAt IS NULL
+            """)
+    long countActiveAssets(@Param("deletedStatus") MediaStatus deletedStatus);
+
+    @Query("""
+            SELECT COALESCE(SUM(m.sizeBytes), 0) FROM MediaAsset m
+            WHERE m.status <> :deletedStatus
+              AND m.deletedAt IS NULL
+            """)
+    long sumActiveStorageBytes(@Param("deletedStatus") MediaStatus deletedStatus);
 }

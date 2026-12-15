@@ -16,6 +16,7 @@ data class CollaboratorPresence(
     val userId: String,
     val displayName: String,
     val role: String,
+    val avatarUrl: String? = null,
     val focusedBlockId: String? = null,
     val isTyping: Boolean = false
 )

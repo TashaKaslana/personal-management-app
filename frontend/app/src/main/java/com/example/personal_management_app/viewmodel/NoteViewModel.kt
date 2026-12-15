@@ -2,6 +2,7 @@ package com.example.personal_management_app.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.personal_management_app.core.service.MaintenanceState
 import com.example.personal_management_app.data.entities.NoteEntity
 import com.example.personal_management_app.data.repositories.NoteRepository
 import com.example.personal_management_app.data.sync.SyncEngine
@@ -23,6 +24,7 @@ class NoteViewModel @Inject constructor(
     val syncEvents: SharedFlow<SyncEvent> = syncEngine.events
     val isOnline: StateFlow<Boolean> = syncEngine.isOnline
     val isSyncing: StateFlow<Boolean> = syncEngine.isSyncing
+    val maintenanceState: StateFlow<MaintenanceState> = syncEngine.maintenanceState
     private val _notes = MutableStateFlow<List<NoteEntity>>(emptyList())
     val notes = _notes.asStateFlow()
 
@@ -40,6 +42,12 @@ class NoteViewModel @Inject constructor(
             repository.getTrashFlow().collect { list ->
                 _trashNotes.value = list
             }
+        }
+    }
+
+    fun retryFromMaintenance() {
+        viewModelScope.launch {
+            syncEngine.checkMaintenanceAndSync()
         }
     }
 

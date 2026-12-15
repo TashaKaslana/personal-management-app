@@ -335,6 +335,7 @@ class SyncEngineTest {
             SyncDomain.SETTING,
             SyncDomain.MEDIA,
             SyncDomain.NOTE,
+            SyncDomain.NOTIFICATION,
             SyncDomain.TAG
         ).forEach { domain ->
             dao.insert(
@@ -364,13 +365,13 @@ class SyncEngineTest {
         val engine = SyncEngine(sessions, connectivity, dao, handlers)
 
         val ok = engine.syncNow()
-        val firstCycle = synchronized(log) { log.take(12) }
+        val firstCycle = synchronized(log) { log.take(14) }
 
         assertTrue(ok)
         assertEquals(
             listOf(
-                "push:TAG", "push:NOTE", "push:MEDIA", "push:SETTING", "push:USER", "push:FEEDBACK",
-                "pull:TAG", "pull:NOTE", "pull:MEDIA", "pull:SETTING", "pull:USER", "pull:FEEDBACK"
+                "push:TAG", "push:NOTIFICATION", "push:NOTE", "push:MEDIA", "push:SETTING", "push:USER", "push:FEEDBACK",
+                "pull:TAG", "pull:NOTIFICATION", "pull:NOTE", "pull:MEDIA", "pull:SETTING", "pull:USER", "pull:FEEDBACK"
             ),
             firstCycle
         )

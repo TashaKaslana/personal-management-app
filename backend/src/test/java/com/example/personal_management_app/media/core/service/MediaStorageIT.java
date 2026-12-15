@@ -125,11 +125,15 @@ class MediaStorageIT {
         ConfirmMediaResponse confirmed = mediaService.confirmUpload(themeMediaId);
         assertThat(confirmed.status()).isEqualTo(MediaStatus.READY);
 
-        // Share note with VIEWER
+        // Share note with VIEWER (must accept invitation before accessing note media)
         collaborationService.setCollaborator(note.getId(), viewerId, CollaboratorRole.VIEWER);
 
-        // VIEWER can presign-download, cannot presign-upload
         signIn(viewerId);
+        assertThatThrownBy(() -> mediaService.presignDownload(themeMediaId))
+                .isInstanceOf(MediaAccessDeniedException.class);
+        collaborationService.acceptInvitation(note.getId());
+
+        // Accepted VIEWER can presign-download, cannot presign-upload
         PresignDownloadResponse viewerDownload = mediaService.presignDownload(themeMediaId);
         assertThat(viewerDownload.downloadUrl()).contains(themeMediaId.toString());
 

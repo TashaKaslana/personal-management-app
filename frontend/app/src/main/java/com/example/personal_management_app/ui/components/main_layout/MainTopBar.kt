@@ -14,8 +14,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -41,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import coil3.compose.SubcomposeAsyncImage
 import com.example.personal_management_app.utils.getInitials
+import com.example.personal_management_app.viewmodel.NotificationViewModel
 import com.example.personal_management_app.viewmodel.ProfileViewModel
 
 @Composable
@@ -50,12 +54,14 @@ fun MainTopBar(
     onSearchQueryChange: (String) -> Unit = {},
     placeholderText: String = "Tìm kiếm ghi chú",
     onMenuClick: () -> Unit = {},
-    profileViewModel: ProfileViewModel = hiltViewModel()
+    profileViewModel: ProfileViewModel = hiltViewModel(),
+    notificationViewModel: NotificationViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val profile by profileViewModel.profileFlow.collectAsStateWithLifecycle()
+    val unreadCount by notificationViewModel.unreadCount.collectAsStateWithLifecycle()
     val avatarModel = profile?.avatar?.takeIf { it.isNotBlank() }
 
     OutlinedTextField(
@@ -97,6 +103,31 @@ fun MainTopBar(
                             .padding(end = 4.dp)
                             .size(22.dp)
                     )
+                }
+
+                IconButton(
+                    onClick = { navController.navigate("notifications_screen") },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    BadgedBox(
+                        badge = {
+                            if (unreadCount > 0) {
+                                Badge {
+                                    Text(
+                                        text = if (unreadCount > 99) "99+" else unreadCount.toString(),
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Notifications,
+                            contentDescription = "Thông báo",
+                            tint = Color.DarkGray,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
 
                 Surface(

@@ -98,6 +98,8 @@ data class CollaboratorDto(
     val name: String? = null,
     val email: String? = null,
     val role: String,
+    val status: String = "ACCEPTED",
+    val invitedAt: String? = null,
 )
 
 @Serializable
@@ -224,7 +226,6 @@ data class UpdateUserRequest(
     val name: String? = null,
     val username: String? = null,
     val email: String? = null,
-    val roleName: String? = null,
 )
 
 @Serializable
@@ -325,6 +326,46 @@ data class FeedbackDto(
     val adminNote: String? = null,
     val createdAt: String? = null,
     val updatedAt: String? = null,
+)
+
+@Serializable
+data class MaintenanceStatusDto(
+    val enabled: Boolean = false,
+    val message: String? = null,
+    val estimatedEndAt: String? = null,
+    val updatedAt: String? = null,
+    val updatedBy: String? = null,
+)
+
+@Serializable
+data class RegisterDeviceTokenRequest(
+    val token: String,
+    val deviceId: String? = null,
+    val platform: String = "ANDROID",
+    val deviceName: String? = null,
+)
+
+@Serializable
+data class NotificationDto(
+    val id: String,
+    val recipientId: String? = null,
+    val actorId: String? = null,
+    val type: String,
+    val category: String,
+    val title: String,
+    val body: String,
+    val referenceType: String? = null,
+    val referenceId: String? = null,
+    val payload: JsonObject? = null,
+    val actionStatus: String? = null,
+    val read: Boolean = false,
+    val readAt: String? = null,
+    val createdAt: String? = null,
+)
+
+@Serializable
+data class UnreadCountDto(
+    val unreadCount: Long = 0L,
 )
 
 @Serializable

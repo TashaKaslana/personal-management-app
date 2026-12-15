@@ -9,6 +9,7 @@ import com.example.personal_management_app.user.role.service.RoleService;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import jakarta.validation.Valid;
@@ -18,6 +19,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/roles")
 @RequiredArgsConstructor
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 public class RoleController {
 
     private final RoleService roleService;
@@ -35,24 +37,28 @@ public class RoleController {
     }
 
     @GetMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
     public ResponseEntity<RestApiResponse<RoleDto>> getRoleById(@PathVariable UUID id) {
         RoleDto role = roleService.findById(id);
         return RestApiResponse.success(role, "Role retrieved successfully");
     }
 
     @GetMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
     public ResponseEntity<RestApiResponse<List<RoleDto>>> getAllRoles() {
         List<RoleDto> roles = roleService.findAll();
         return RestApiResponse.success(roles, "Roles retrieved successfully");
     }
 
     @GetMapping("/paginated")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
     public ResponseEntity<RestApiResponse<List<RoleDto>>> getAllRoles(Pageable pageable) {
         Page<RoleDto> roles = roleService.findAll(pageable);
         return RestApiResponse.success(roles, "Roles retrieved successfully");
     }
 
     @GetMapping("/name/{name}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
     public ResponseEntity<RestApiResponse<RoleDto>> getRoleByName(@PathVariable UserRoleEnum name) {
         RoleDto role = roleService.findByName(name);
         return RestApiResponse.success(role, "Role retrieved successfully");
@@ -82,10 +88,16 @@ public class RoleController {
         return RestApiResponse.success(role, "Admin role retrieved successfully");
     }
 
-    @GetMapping("/owner")
-    public ResponseEntity<RestApiResponse<RoleDto>> getOwnerRole() {
-        RoleDto role = roleService.getOwnerRole();
-        return RestApiResponse.success(role, "Owner role retrieved successfully");
+    @GetMapping("/super-admin")
+    public ResponseEntity<RestApiResponse<RoleDto>> getSuperAdminRole() {
+        RoleDto role = roleService.getSuperAdminRole();
+        return RestApiResponse.success(role, "Super admin role retrieved successfully");
+    }
+
+    @GetMapping("/moderation")
+    public ResponseEntity<RestApiResponse<RoleDto>> getModerationRole() {
+        RoleDto role = roleService.getModerationRole();
+        return RestApiResponse.success(role, "Moderation role retrieved successfully");
     }
 
     @PutMapping("/{id}")

@@ -15,6 +15,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -54,15 +55,15 @@ public class FeedbackController {
         return RestApiResponse.success(feedbacks, "User feedbacks retrieved successfully");
     }
 
-    // TODO(auth): Restrict to ROLE_ADMIN / ROLE_OWNER once role authorities are wired in BearerIdentityFilter & SecurityConfig.
     @GetMapping("/stats")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'MODERATION')")
     public ResponseEntity<RestApiResponse<FeedbackStatsDto>> getStatistics() {
         FeedbackStatsDto stats = feedbackService.getStatistics();
         return RestApiResponse.success(stats, "Feedback statistics retrieved successfully");
     }
 
-    // TODO(auth): Restrict to ROLE_ADMIN / ROLE_OWNER once role authorities are wired in BearerIdentityFilter & SecurityConfig.
     @GetMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'MODERATION')")
     public ResponseEntity<RestApiResponse<List<FeedbackDto>>> getAllFeedbacks(
             @RequestParam(required = false) FeedbackStatus status,
             @RequestParam(required = false) FeedbackType feedbackType,
@@ -77,8 +78,8 @@ public class FeedbackController {
         return RestApiResponse.success(feedback, "Feedback retrieved successfully");
     }
 
-    // TODO(auth): Restrict to ROLE_ADMIN / ROLE_OWNER once role authorities are wired in BearerIdentityFilter & SecurityConfig.
     @PatchMapping("/{id}/status")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'MODERATION')")
     public ResponseEntity<RestApiResponse<FeedbackDto>> updateFeedbackStatus(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateFeedbackStatusRequest request) {
@@ -86,8 +87,8 @@ public class FeedbackController {
         return RestApiResponse.success(updated, "Feedback status updated successfully");
     }
 
-    // TODO(auth): Restrict to ROLE_ADMIN / ROLE_OWNER once role authorities are wired in BearerIdentityFilter & SecurityConfig.
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'MODERATION')")
     public ResponseEntity<RestApiResponse<Void>> deleteFeedback(@PathVariable UUID id) {
         feedbackService.deleteFeedback(id);
         return RestApiResponse.success("Feedback deleted successfully");

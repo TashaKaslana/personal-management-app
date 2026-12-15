@@ -14,6 +14,21 @@ interface NoteCollaboratorApi {
         @Path("id") id: String,
         @Path("userId") userId: String,
         @Query("role") role: String,
+    ): Response<ApiResponse<CollaboratorDto>>
+
+    @POST("notes/{id}/collaborators/me/accept")
+    suspend fun acceptInvitation(
+        @Path("id") id: String,
+    ): Response<ApiResponse<CollaboratorDto>>
+
+    @POST("notes/{id}/collaborators/me/decline")
+    suspend fun declineInvitation(
+        @Path("id") id: String,
+    ): Response<ApiResponse<Unit>>
+
+    @DELETE("notes/{id}/collaborators/me")
+    suspend fun leaveNote(
+        @Path("id") id: String,
     ): Response<ApiResponse<Unit>>
 
     @DELETE("notes/{id}/collaborators/{userId}")

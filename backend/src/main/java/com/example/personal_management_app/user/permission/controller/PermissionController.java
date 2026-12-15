@@ -8,6 +8,7 @@ import com.example.personal_management_app.user.permission.service.PermissionSer
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import jakarta.validation.Valid;
@@ -17,6 +18,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/permissions")
 @RequiredArgsConstructor
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 public class PermissionController {
 
     private final PermissionService permissionService;

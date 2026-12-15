@@ -14,6 +14,11 @@ import com.example.personal_management_app.feedback.core.infrastructure.persiste
 import com.example.personal_management_app.feedback.core.infrastructure.persistence.projections.FeedbackStatusCount;
 import com.example.personal_management_app.feedback.core.infrastructure.persistence.projections.FeedbackTypeCount;
 import com.example.personal_management_app.feedback.core.infrastructure.persistence.repositories.FeedbackRepository;
+import com.example.personal_management_app.notification.dtos.CreateNotificationCommand;
+import com.example.personal_management_app.notification.enums.NotificationCategory;
+import com.example.personal_management_app.notification.enums.NotificationReferenceType;
+import com.example.personal_management_app.notification.enums.NotificationType;
+import com.example.personal_management_app.notification.service.NotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -23,8 +28,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -36,6 +43,7 @@ public class FeedbackService {
     private final FeedbackRepository feedbackRepository;
     private final FeedbackMapper feedbackMapper;
     private final CurrentUserProvider currentUserProvider;
+    private final NotificationService notificationService;
 
     @Transactional
     public FeedbackDto createFeedback(CreateFeedbackRequest request) {
@@ -79,8 +87,7 @@ public class FeedbackService {
     @Transactional(readOnly = true)
     public List<FeedbackDto> getFeedbacksByUserId(UUID userId) {
         UUID currentUserId = requireCurrentUserId();
-        // TODO(auth): Allow ADMIN/OWNER to query any user's feedback once role authorities are wired in BearerIdentityFilter.
-        if (!currentUserId.equals(userId)) {
+        if (!currentUserId.equals(userId) && !isStaff()) {
             throw new FeedbackAccessDeniedException("You can only view your own feedbacks");
         }
         return feedbackMapper.toDtoList(feedbackRepository.findByUserIdOrderByCreatedAtDesc(userId));
@@ -92,25 +99,25 @@ public class FeedbackService {
         Feedback feedback = feedbackRepository.findById(id)
                 .orElseThrow(() -> new FeedbackNotFoundException(id));
 
-        // TODO(auth): Allow ADMIN/OWNER to inspect any feedback once role authorities are wired in BearerIdentityFilter.
-        if (!feedback.getUserId().equals(currentUserId)) {
+        if (!feedback.getUserId().equals(currentUserId) && !isStaff()) {
             throw new FeedbackAccessDeniedException("You do not have permission to view this feedback");
         }
         return feedbackMapper.toDto(feedback);
     }
 
-    // TODO(auth): Restrict to ROLE_ADMIN / ROLE_OWNER once role authorities are wired in BearerIdentityFilter & SecurityConfig.
     @Transactional(readOnly = true)
     public Page<FeedbackDto> getAllFeedbacks(FeedbackStatus status, FeedbackType feedbackType, Pageable pageable) {
         return feedbackRepository.findAllFiltered(status, feedbackType, pageable)
                 .map(feedbackMapper::toDto);
     }
 
-    // TODO(auth): Restrict to ROLE_ADMIN / ROLE_OWNER once role authorities are wired in BearerIdentityFilter & SecurityConfig.
     @Transactional
     public FeedbackDto updateFeedbackStatus(UUID id, UpdateFeedbackStatusRequest request) {
         Feedback feedback = feedbackRepository.findById(id)
                 .orElseThrow(() -> new FeedbackNotFoundException(id));
+
+        FeedbackStatus previousStatus = feedback.getStatus();
+        String previousAdminNote = feedback.getAdminNote();
 
         feedback.setStatus(request.status());
         if (request.adminNote() != null) {
@@ -120,10 +127,51 @@ public class FeedbackService {
 
         Feedback saved = feedbackRepository.save(feedback);
         log.info("Feedback status updated: id={}, status={}", saved.getId(), saved.getStatus());
+
+        boolean changed = !Objects.equals(previousStatus, saved.getStatus())
+                || !Objects.equals(previousAdminNote, saved.getAdminNote());
+        if (changed) {
+            UUID actorId = currentUserProvider.getCurrentUserId().orElse(null);
+            if (!saved.getUserId().equals(actorId)) {
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("feedbackId", saved.getId().toString());
+                payload.put("status", saved.getStatus().name());
+                if (saved.getAdminNote() != null) {
+                    payload.put("adminNote", saved.getAdminNote());
+                }
+                String body = buildFeedbackStatusBody(saved.getStatus(), saved.getAdminNote());
+                notificationService.createNotification(new CreateNotificationCommand(
+                        saved.getUserId(),
+                        actorId,
+                        NotificationType.FEEDBACK_STATUS_UPDATED,
+                        NotificationCategory.FEEDBACK,
+                        "Cập nhật phản hồi",
+                        body,
+                        NotificationReferenceType.FEEDBACK,
+                        saved.getId(),
+                        payload,
+                        null
+                ));
+            }
+        }
+
         return feedbackMapper.toDto(saved);
     }
 
-    // TODO(auth): Restrict to ROLE_ADMIN / ROLE_OWNER once role authorities are wired in BearerIdentityFilter & SecurityConfig.
+    private static String buildFeedbackStatusBody(FeedbackStatus status, String adminNote) {
+        String statusText = switch (status) {
+            case OPEN -> "Đang mở";
+            case IN_REVIEW -> "Đang xem xét";
+            case RESOLVED -> "Đã giải quyết";
+            case CLOSED -> "Đã đóng";
+        };
+        if (adminNote != null && !adminNote.isBlank()) {
+            String snippet = adminNote.length() > 120 ? adminNote.substring(0, 120) + "..." : adminNote;
+            return "Phản hồi của bạn chuyển sang \"" + statusText + "\": " + snippet;
+        }
+        return "Phản hồi của bạn đã được cập nhật sang trạng thái \"" + statusText + "\"";
+    }
+
     @Transactional
     public void deleteFeedback(UUID id) {
         if (!feedbackRepository.existsById(id)) {
@@ -133,7 +181,6 @@ public class FeedbackService {
         log.info("Feedback deleted: id={}", id);
     }
 
-    // TODO(auth): Restrict to ROLE_ADMIN / ROLE_OWNER once role authorities are wired in BearerIdentityFilter & SecurityConfig.
     @Transactional(readOnly = true)
     public FeedbackStatsDto getStatistics() {
         OffsetDateTime now = OffsetDateTime.now();
@@ -170,5 +217,9 @@ public class FeedbackService {
     private UUID requireCurrentUserId() {
         return currentUserProvider.getCurrentUserId()
                 .orElseThrow(() -> new FeedbackAccessDeniedException("Authenticated user is required"));
+    }
+
+    private boolean isStaff() {
+        return currentUserProvider.hasAnyRole("SUPER_ADMIN", "ADMIN", "MODERATION");
     }
 }

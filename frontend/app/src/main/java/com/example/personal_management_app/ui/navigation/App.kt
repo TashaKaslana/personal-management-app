@@ -1,9 +1,17 @@
 package com.example.personal_management_app.ui.navigation
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
@@ -17,6 +25,7 @@ import com.example.personal_management_app.ui.screen.auth.RegisterScreen
 import com.example.personal_management_app.ui.screen.help.HelpScreen
 import com.example.personal_management_app.ui.screen.note_screen.NoteEditScreen
 import com.example.personal_management_app.ui.screen.note_screen.NoteScreen
+import com.example.personal_management_app.ui.screen.notifications.NotificationScreen
 import com.example.personal_management_app.ui.screen.profile.ProfileScreen
 import com.example.personal_management_app.ui.screen.reminder.ReminderScreen
 import com.example.personal_management_app.ui.screen.settings.SettingsScreen
@@ -30,15 +39,32 @@ private val PUBLIC_AUTH_ROUTES = setOf(
     "forgot_password_screen"
 )
 
+private const val NOTIF_PERMISSION_PREFS = "notification_permission_prefs"
+private const val KEY_PERMISSION_REQUESTED = "post_notifications_requested"
+
+data class NotificationDeepLink(
+    val notificationId: String?,
+    val type: String,
+    val referenceType: String?,
+    val referenceId: String?
+)
+
 @Composable
 fun PersonalManagementApp(
+    pendingDeepLink: NotificationDeepLink? = null,
+    onDeepLinkConsumed: () -> Unit = {},
     authViewModel: AuthViewModel = hiltViewModel()
 ) {
+    val context = LocalContext.current
     val navController = rememberNavController()
     val startDestination = remember {
         if (authViewModel.hasValidSession()) "home_screen" else "login_screen"
     }
     val session by authViewModel.getSession().collectAsStateWithLifecycle()
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* Granted or denied — in-app Notification Center works either way */ }
 
     LaunchedEffect(session) {
         val currentRoute = navController.currentBackStackEntry?.destination?.route
@@ -46,7 +72,36 @@ fun PersonalManagementApp(
             navController.navigate("login_screen") {
                 popUpTo(0) { inclusive = true }
             }
+        } else if (session != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val prefs = context.getSharedPreferences(NOTIF_PERMISSION_PREFS, Context.MODE_PRIVATE)
+            val alreadyRequested = prefs.getBoolean(KEY_PERMISSION_REQUESTED, false)
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted && !alreadyRequested) {
+                prefs.edit().putBoolean(KEY_PERMISSION_REQUESTED, true).apply()
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
+    }
+
+    LaunchedEffect(session, pendingDeepLink) {
+        val deepLink = pendingDeepLink ?: return@LaunchedEffect
+        if (session == null) return@LaunchedEffect
+
+        val targetRoute = when {
+            deepLink.type == "COLLAB_INVITE_RECEIVED" -> "notifications_screen"
+            deepLink.type in setOf("COLLAB_INVITE_ACCEPTED", "COLLAB_ROLE_CHANGED") &&
+                !deepLink.referenceId.isNullOrBlank() -> "notes/${deepLink.referenceId}/edit"
+            deepLink.type == "FEEDBACK_STATUS_UPDATED" -> "help_screen"
+            else -> "notifications_screen"
+        }
+
+        navController.navigate(targetRoute) {
+            launchSingleTop = true
+        }
+        onDeepLinkConsumed()
     }
 
     NavHost(
@@ -94,6 +149,9 @@ fun PersonalManagementApp(
         }
         composable("help_screen") {
             HelpScreen(navController = navController)
+        }
+        composable("notifications_screen") {
+            NotificationScreen(navController = navController)
         }
     }
 }

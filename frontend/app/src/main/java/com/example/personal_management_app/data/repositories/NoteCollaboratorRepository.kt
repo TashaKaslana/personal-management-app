@@ -15,7 +15,7 @@ class NoteCollaboratorRepository @Inject constructor(
 
     suspend fun listCollaborators(noteId: String): Result<List<CollaboratorDto>> = runCatching {
         val list = api.noteCollaborator.collaborators(noteId).payload()
-        updateLocalCollaboratorCount(noteId, list.size)
+        updateLocalCollaboratorCount(noteId, list.count { it.status == "ACCEPTED" })
         list
     }
 
@@ -37,7 +37,7 @@ class NoteCollaboratorRepository @Inject constructor(
 
         api.noteCollaborator.setCollaborator(noteId, targetUserId, role).checkSuccess()
         val updated = api.noteCollaborator.collaborators(noteId).payload()
-        updateLocalCollaboratorCount(noteId, updated.size)
+        updateLocalCollaboratorCount(noteId, updated.count { it.status == "ACCEPTED" })
         updated
     }
 
@@ -48,7 +48,7 @@ class NoteCollaboratorRepository @Inject constructor(
     ): Result<List<CollaboratorDto>> = runCatching {
         api.noteCollaborator.setCollaborator(noteId, userId, role).checkSuccess()
         val updated = api.noteCollaborator.collaborators(noteId).payload()
-        updateLocalCollaboratorCount(noteId, updated.size)
+        updateLocalCollaboratorCount(noteId, updated.count { it.status == "ACCEPTED" })
         updated
     }
 
@@ -58,7 +58,7 @@ class NoteCollaboratorRepository @Inject constructor(
     ): Result<List<CollaboratorDto>> = runCatching {
         api.noteCollaborator.removeCollaborator(noteId, userId).checkSuccess()
         val updated = api.noteCollaborator.collaborators(noteId).payload()
-        updateLocalCollaboratorCount(noteId, updated.size)
+        updateLocalCollaboratorCount(noteId, updated.count { it.status == "ACCEPTED" })
         updated
     }
 
