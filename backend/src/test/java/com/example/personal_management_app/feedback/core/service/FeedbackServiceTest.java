@@ -14,6 +14,7 @@ import com.example.personal_management_app.feedback.core.infrastructure.persiste
 import com.example.personal_management_app.feedback.core.infrastructure.persistence.projections.FeedbackStatusCount;
 import com.example.personal_management_app.feedback.core.infrastructure.persistence.projections.FeedbackTypeCount;
 import com.example.personal_management_app.feedback.core.infrastructure.persistence.repositories.FeedbackRepository;
+import com.example.personal_management_app.notification.service.NotificationService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -46,6 +47,9 @@ class FeedbackServiceTest {
 
     @Mock
     private CurrentUserProvider currentUserProvider;
+
+    @Mock
+    private NotificationService notificationService;
 
     @InjectMocks
     private FeedbackService feedbackService;

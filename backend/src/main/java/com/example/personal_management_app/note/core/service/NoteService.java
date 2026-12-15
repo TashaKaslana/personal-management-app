@@ -509,12 +509,36 @@ public class NoteService {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
+    public UUID lockActiveNoteForMembershipChange(UUID noteId) {
+        Note note = getNoteEntity(noteId);
+        if (note.getDeletedAt() != null) {
+            throw new NoteNotFoundException(noteId.toString());
+        }
+        entityManager.lock(note, LockModeType.PESSIMISTIC_WRITE);
+        return note.getCreatedBy();
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
     public long advanceSharingVersion(UUID noteId) {
         Note note = getNoteEntity(noteId);
         requireOwner(note);
         entityManager.lock(note, LockModeType.PESSIMISTIC_FORCE_INCREMENT);
         entityManager.flush();
         return note.getVersion();
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public long advanceMembershipVersion(UUID noteId) {
+        Note note = getNoteEntity(noteId);
+        entityManager.lock(note, LockModeType.PESSIMISTIC_FORCE_INCREMENT);
+        entityManager.flush();
+        return note.getVersion();
+    }
+
+    public String getNoteTitle(UUID noteId) {
+        Note note = getNoteEntity(noteId);
+        String title = note.getTitle();
+        return (title != null && !title.isBlank()) ? title.trim() : "Ghi chú không tiêu đề";
     }
 
     private void requireOwner(Note note) {

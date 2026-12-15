@@ -32,7 +32,8 @@ public interface NoteRepository extends JpaRepository<Note, UUID> {
 
     String VISIBLE = "(s.createdBy = :actor or (s.deletedAt is null and exists "
             + "(select 1 from NoteCollaborator member "
-            + "where member.id.noteId = s.id and member.id.userId = :actor)))";
+            + "where member.id.noteId = s.id and member.id.userId = :actor "
+            + "and member.status = com.example.personal_management_app.note.collaboration.enums.CollaboratorStatus.ACCEPTED)))";
 
     @Query("select s from Note s where " + VISIBLE)
     Page<Note> findVisible(UUID actor, Pageable pageable);
