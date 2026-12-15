@@ -13,6 +13,11 @@ import com.example.personal_management_app.note.core.exception.NoteNotFoundExcep
 import com.example.personal_management_app.note.core.service.NoteService;
 import com.example.personal_management_app.note.core.service.NoteTagService;
 import com.example.personal_management_app.note.realtime.events.NoteAccessChangedEvent;
+import com.example.personal_management_app.notification.dtos.CreateNotificationCommand;
+import com.example.personal_management_app.notification.enums.NotificationActionStatus;
+import com.example.personal_management_app.notification.enums.NotificationReferenceType;
+import com.example.personal_management_app.notification.enums.NotificationType;
+import com.example.personal_management_app.notification.service.NotificationService;
 import com.example.personal_management_app.user.core.dtos.UserDto;
 import com.example.personal_management_app.user.core.service.UserService;
 import org.junit.jupiter.api.BeforeEach;
@@ -52,13 +57,15 @@ class NoteCollaborationServiceTest {
     private CurrentUserProvider currentUserProvider;
     @Mock
     private ApplicationEventPublisher eventPublisher;
+    @Mock
+    private NotificationService notificationService;
 
     private NoteCollaborationService service;
 
     @BeforeEach
     void setUp() {
         service = new NoteCollaborationService(
-                members, mapper, notes, noteTags, users, currentUserProvider, eventPublisher
+                members, mapper, notes, noteTags, users, currentUserProvider, eventPublisher, notificationService
         );
     }
 
@@ -86,6 +93,11 @@ class NoteCollaborationServiceTest {
         verify(members).save(any(NoteCollaborator.class));
         verify(notes, never()).advanceSharingVersion(any());
         verify(eventPublisher, never()).publishEvent(any());
+        ArgumentCaptor<CreateNotificationCommand> notifCaptor = ArgumentCaptor.forClass(CreateNotificationCommand.class);
+        verify(notificationService).createNotification(notifCaptor.capture());
+        assertThat(notifCaptor.getValue().type()).isEqualTo(NotificationType.COLLAB_INVITE_RECEIVED);
+        assertThat(notifCaptor.getValue().actionStatus()).isEqualTo(NotificationActionStatus.PENDING);
+        assertThat(notifCaptor.getValue().recipientId()).isEqualTo(inviteeId);
     }
 
     @Test
@@ -216,6 +228,8 @@ class NoteCollaborationServiceTest {
         verify(noteTags, never()).removeUserTagsFromNote(any(), any());
         verify(notes, never()).advanceSharingVersion(any());
         verify(eventPublisher, never()).publishEvent(any());
+        verify(notificationService).updatePendingActionByReference(
+                inviteeId, NotificationReferenceType.NOTE, noteId, NotificationActionStatus.EXPIRED, false);
     }
 
     @Test
