@@ -1,11 +1,15 @@
 package com.example.personal_management_app.ui.components.note
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -18,36 +22,67 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AddReaction
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CopyAll
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import coil3.compose.SubcomposeAsyncImage
 import com.example.personal_management_app.data.crdt.NoteCaretOverride
 import com.example.personal_management_app.data.media.AudioPlaybackState
@@ -121,6 +156,8 @@ sealed class NoteBlock {
         @SerialName("panelType")
         val type: NotePanelType = NotePanelType.Inherit,
         val backgroundColor: String? = null,
+        val reactions: List<String> = emptyList(),
+        val pinned: Boolean = false,
         val blocks: List<NoteBlock> = emptyList()
     ) : NoteBlock()
 }
@@ -359,9 +396,9 @@ private fun NotePanelPreview(
 }
 
 /**
- * Draws one level of blocks. A panel calls this again with its own children.
- * Callbacks stay the same at every depth; the ViewModel finds the block by id.
- * [parentBackground] is what a panel inherits when its own background is null.
+- Draws one level of blocks. A panel calls this again with its own children.
+- Callbacks stay the same at every depth; the ViewModel finds the block by id.
+- [parentBackground] is what a panel inherits when its own background is null.
  */
 @Composable
 fun NoteRenderer(
@@ -381,13 +418,23 @@ fun NoteRenderer(
     onCompositionChanged: (Boolean) -> Unit = {},
     audioPlaybackState: AudioPlaybackState = AudioPlaybackState(),
     onToggleAudio: (String) -> Unit = {},
-    onSeekAudio: (String, Long) -> Unit = { _, _ -> }
+    onSeekAudio: (String, Long) -> Unit = { _, _ -> },
+    onPanelChangeType: (String, NotePanelType) -> Unit = { _, _ -> },
+    onPanelChangeColorClick: (String) -> Unit = {},
+    onPanelResetBackground: (String) -> Unit = {},
+    onPanelToggleReaction: (String, String) -> Unit = { _, _ -> },
+    onPanelTogglePin: (String) -> Unit = {},
+    onPanelReminderClick: (String) -> Unit = {},
+    onPanelDuplicate: (String) -> Unit = {},
+    onPanelMoveUp: (String) -> Unit = {},
+    onPanelMoveDown: (String) -> Unit = {},
+    onPanelDelete: (String) -> Unit = {}
 ) {
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier.fillMaxWidth()
     ) {
-        blocks.forEach { block ->
+        blocks.forEachIndexed { index, block ->
             when (block) {
                 is NoteBlock.Text -> {
                     val overrideRange = if (
@@ -472,6 +519,8 @@ fun NoteRenderer(
                         parentBackground = parentBackground,
                         focused = !readOnly && focusedPanelId == block.id,
                         autoFocusTitle = !readOnly && pendingPanelFocusId == block.id,
+                        canMoveUp = index > 0,
+                        canMoveDown = index < blocks.lastIndex,
                         onTitleFocusConsumed = onPanelFocusConsumed,
                         readOnly = readOnly,
                         titleSelectionOverride = panelTitleOverride,
@@ -479,7 +528,17 @@ fun NoteRenderer(
                         onTitleCompositionChanged = onCompositionChanged,
                         onTitleEdit = { title, start, end ->
                             onModelTitleChange(block.id, title, start, end)
-                        }
+                        },
+                        onChangeType = { newType -> onPanelChangeType(block.id, newType) },
+                        onChangeColorClick = { onPanelChangeColorClick(block.id) },
+                        onResetBackgroundClick = { onPanelResetBackground(block.id) },
+                        onToggleReaction = { emoji -> onPanelToggleReaction(block.id, emoji) },
+                        onTogglePin = { onPanelTogglePin(block.id) },
+                        onReminderClick = { onPanelReminderClick(block.id) },
+                        onDuplicateClick = { onPanelDuplicate(block.id) },
+                        onMoveUpClick = { onPanelMoveUp(block.id) },
+                        onMoveDownClick = { onPanelMoveDown(block.id) },
+                        onDeleteClick = { onPanelDelete(block.id) }
                     ) { panelStyle ->
                         // Nested level: style and background come from this panel, not the note.
                         NoteRenderer(
@@ -498,7 +557,17 @@ fun NoteRenderer(
                             onCompositionChanged = onCompositionChanged,
                             audioPlaybackState = audioPlaybackState,
                             onToggleAudio = onToggleAudio,
-                            onSeekAudio = onSeekAudio
+                            onSeekAudio = onSeekAudio,
+                            onPanelChangeType = onPanelChangeType,
+                            onPanelChangeColorClick = onPanelChangeColorClick,
+                            onPanelResetBackground = onPanelResetBackground,
+                            onPanelToggleReaction = onPanelToggleReaction,
+                            onPanelTogglePin = onPanelTogglePin,
+                            onPanelReminderClick = onPanelReminderClick,
+                            onPanelDuplicate = onPanelDuplicate,
+                            onPanelMoveUp = onPanelMoveUp,
+                            onPanelMoveDown = onPanelMoveDown,
+                            onPanelDelete = onPanelDelete
                         )
                     }
                 }
@@ -507,6 +576,7 @@ fun NoteRenderer(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NotePanel(
     block: NoteBlock.ModelBox,
@@ -514,14 +584,29 @@ private fun NotePanel(
     parentBackground: String,
     focused: Boolean,
     autoFocusTitle: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
     onTitleFocusConsumed: () -> Unit,
     onTitleEdit: (String, Int, Int) -> Unit,
+    onChangeType: (NotePanelType) -> Unit = {},
+    onChangeColorClick: () -> Unit = {},
+    onResetBackgroundClick: () -> Unit = {},
+    onToggleReaction: (String) -> Unit = {},
+    onTogglePin: () -> Unit = {},
+    onReminderClick: () -> Unit = {},
+    onDuplicateClick: () -> Unit = {},
+    onMoveUpClick: () -> Unit = {},
+    onMoveDownClick: () -> Unit = {},
+    onDeleteClick: () -> Unit = {},
     readOnly: Boolean = false,
     titleSelectionOverride: TextRange? = null,
     titleSelectionOverrideRevision: Long = 0L,
     onTitleCompositionChanged: (Boolean) -> Unit = {},
     content: @Composable (TextStyle) -> Unit
 ) {
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    val density = LocalDensity.current
     val decorated = block.type != NotePanelType.Inherit
     val accentColor = when (block.type) {
         NotePanelType.Callout -> MaterialTheme.colorScheme.primary
@@ -535,6 +620,44 @@ private fun NotePanel(
         fontStyle = if (block.type == NotePanelType.Quote) FontStyle.Italic else textStyle.fontStyle
     )
     val focusRequester = remember(block.id) { FocusRequester() }
+    var showTypeDialog by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var showEmojiPickerDialog by remember { mutableStateOf(false) }
+
+    val localReactions = remember(block.id, block.reactions) {
+        mutableStateListOf<String>().apply { addAll(block.reactions) }
+    }
+    var localPinned by remember(block.id, block.pinned) { mutableStateOf(block.pinned) }
+
+    val quickEmojis = listOf("💯", "👍", "👎", "❤️")
+    val allEmojis = listOf("💯", "👍", "👎", "❤️", "🔥", "⭐", "✅", "💡", "📌", "🎉", "⚠️", "❓")
+
+    fun handleReactionClick(emoji: String) {
+        if (localReactions.contains(emoji)) {
+            localReactions.remove(emoji)
+        } else {
+            localReactions.add(emoji)
+        }
+        onToggleReaction(emoji)
+    }
+
+    fun copyPanelContent() {
+        val lines = buildList {
+            if (block.title.isNotBlank()) add(block.title.trim())
+            block.blocks.forEach { child ->
+                when (child) {
+                    is NoteBlock.Text -> if (child.text.isNotBlank()) add(child.text.trim())
+                    is NoteBlock.Checkbox -> if (child.label.isNotBlank()) {
+                        add("${if (child.checked) "☑" else "☐"} ${child.label.trim()}")
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        val textToCopy = lines.joinToString("\n")
+        clipboardManager.setText(AnnotatedString(textToCopy))
+        Toast.makeText(context, "Đã sao chép nội dung panel", Toast.LENGTH_SHORT).show()
+    }
 
     LaunchedEffect(autoFocusTitle) {
         if (autoFocusTitle) {
@@ -543,55 +666,500 @@ private fun NotePanel(
         }
     }
 
-    NoteThemedSurface(
-        background = block.effectiveBackground(parentBackground),
-        shape = RoundedCornerShape(if (decorated) 12.dp else 4.dp),
-        transparent = block.isTransparent,
-        border = when {
-            focused -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-            block.isTransparent -> null
-            else -> BorderStroke(1.dp, Color.Gray.copy(alpha = 0.25f))
-        },
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (accentColor != null) Modifier.height(IntrinsicSize.Min) else Modifier
-                )
+    Box(modifier = Modifier.fillMaxWidth()) {
+        // 1. Khung Panel giữ nguyên kích thước & padding cố định, không bao giờ bị đẩy xuống
+        NoteThemedSurface(
+            background = block.effectiveBackground(parentBackground),
+            shape = RoundedCornerShape(if (decorated) 12.dp else 8.dp),
+            transparent = block.isTransparent,
+            border = when {
+                focused -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                block.isTransparent -> null
+                else -> BorderStroke(1.dp, Color.Gray.copy(alpha = 0.25f))
+            },
+            modifier = Modifier.fillMaxWidth()
         ) {
-            if (accentColor != null) {
-                Box(
-                    modifier = Modifier
-                        .width(4.dp)
-                        .fillMaxHeight()
-                        .background(accentColor)
-                )
-            }
-            Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(if (decorated) 10.dp else 0.dp)
+                    .fillMaxWidth()
+                    .then(
+                        if (accentColor != null) Modifier.height(IntrinsicSize.Min) else Modifier
+                    )
             ) {
-                NoteStyledField(
-                    text = block.title,
-                    spans = block.titleSpans,
-                    style = panelStyle.copy(fontWeight = FontWeight.Medium)
-                        .withHeading(block.titleHeading),
-                    onEdit = onTitleEdit,
-                    fieldKey = block.id + ":title",
-                    focusRequester = focusRequester,
-                    readOnly = readOnly,
-                    selectionOverride = titleSelectionOverride,
-                    selectionOverrideRevision = titleSelectionOverrideRevision,
-                    onCompositionChanged = onTitleCompositionChanged,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                content(panelStyle)
+                if (accentColor != null) {
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .fillMaxHeight()
+                            .background(accentColor)
+                    )
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(if (decorated || focused || localReactions.isNotEmpty()) 10.dp else 0.dp)
+                ) {
+                    if (localPinned) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Bookmark,
+                                contentDescription = "Đã đánh dấu",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Đã đánh dấu",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    NoteStyledField(
+                        text = block.title,
+                        spans = block.titleSpans,
+                        style = panelStyle.copy(fontWeight = FontWeight.Medium)
+                            .withHeading(block.titleHeading),
+                        onEdit = onTitleEdit,
+                        fieldKey = block.id + ":title",
+                        focusRequester = focusRequester,
+                        readOnly = readOnly,
+                        selectionOverride = titleSelectionOverride,
+                        selectionOverrideRevision = titleSelectionOverrideRevision,
+                        onCompositionChanged = onTitleCompositionChanged,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    content(panelStyle)
+
+                    if (localReactions.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(top = 4.dp)
+                        ) {
+                            localReactions.forEach { emoji ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable(enabled = !readOnly) {
+                                            handleReactionClick(emoji)
+                                        }
+                                ) {
+                                    Text(
+                                        text = "$emoji 1",
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            if (!readOnly) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { showEmojiPickerDialog = true }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AddReaction,
+                                        contentDescription = "Thêm biểu cảm",
+                                        modifier = Modifier
+                                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                                            .size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+
+        // 2. Popup thanh hành động bay lơ lửng PHÍA TRÊN đường viền khung Panel (không chiếm diện tích layout)
+        if (focused) {
+            val popupOffset = with(density) {
+                IntOffset(
+                    x = (-8).dp.roundToPx(),
+                    y = (-34).dp.roundToPx()
+                )
+            }
+            Popup(
+                alignment = Alignment.TopEnd,
+                offset = popupOffset,
+                properties = PopupProperties(focusable = false)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shadowElevation = 4.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    ) {
+                        IconButton(
+                            onClick = { showEmojiPickerDialog = true },
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AddReaction,
+                                contentDescription = "Thêm biểu cảm",
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { showTypeDialog = true },
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Dashboard,
+                                contentDescription = "Đổi kiểu panel",
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onChangeColorClick,
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Palette,
+                                contentDescription = "Đổi màu nền",
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { copyPanelContent() },
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = "Sao chép nội dung",
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+
+                        Box {
+                            IconButton(
+                                onClick = { showMoreMenu = true },
+                                modifier = Modifier.size(26.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.MoreHoriz,
+                                    contentDescription = "Tùy chọn khác",
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = showMoreMenu,
+                                onDismissRequest = { showMoreMenu = false },
+                                modifier = Modifier.width(230.dp)
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    quickEmojis.forEach { emoji ->
+                                        val isSelected = localReactions.contains(emoji)
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerHigh
+                                            },
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    showMoreMenu = false
+                                                    handleReactionClick(emoji)
+                                                }
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(text = emoji, fontSize = 18.sp)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                DropdownMenuItem(
+                                    text = { Text("Thêm Biểu Cảm") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.AddReaction,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showEmojiPickerDialog = true
+                                    }
+                                )
+
+                                HorizontalDivider()
+
+                                DropdownMenuItem(
+                                    text = { Text("Đổi kiểu (${block.type.label})") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.Dashboard,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showTypeDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Đổi màu nền") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.Palette,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onChangeColorClick()
+                                    }
+                                )
+                                if (block.backgroundColor != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Kế thừa màu ghi chú") },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Filled.Refresh,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            onResetBackgroundClick()
+                                        }
+                                    )
+                                }
+
+                                HorizontalDivider()
+
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(if (localPinned) "Bỏ Đánh Dấu Panel" else "Đánh Dấu Panel")
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (localPinned) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        localPinned = !localPinned
+                                        onTogglePin()
+                                        Toast.makeText(
+                                            context,
+                                            if (localPinned) "Đã đánh dấu panel" else "Đã bỏ đánh dấu",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Tạo Thông Báo Nhắc Nhở") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.NotificationsNone,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onReminderClick()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Sao Chép Nội Dung") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.ContentCopy,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        copyPanelContent()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Nhân Bản Panel") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.CopyAll,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onDuplicateClick()
+                                    }
+                                )
+                                if (canMoveUp) {
+                                    DropdownMenuItem(
+                                        text = { Text("Di Chuyển Lên Trên") },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Filled.ArrowUpward,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            onMoveUpClick()
+                                        }
+                                    )
+                                }
+                                if (canMoveDown) {
+                                    DropdownMenuItem(
+                                        text = { Text("Di Chuyển Xuống Dưới") },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Filled.ArrowDownward,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            onMoveDownClick()
+                                        }
+                                    )
+                                }
+
+                                HorizontalDivider()
+
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Xoá Panel",
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onDeleteClick()
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showTypeDialog) {
+        NotePanelTypeDialog(
+            selected = block.type,
+            onSelect = { onChangeType(it) },
+            onDismiss = { showTypeDialog = false }
+        )
+    }
+
+    if (showEmojiPickerDialog) {
+        AlertDialog(
+            onDismissRequest = { showEmojiPickerDialog = false },
+            title = { Text("Chọn biểu cảm cho panel") },
+            text = {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    allEmojis.forEach { emoji ->
+                        val selected = localReactions.contains(emoji)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            border = if (selected) {
+                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                            } else {
+                                null
+                            },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    handleReactionClick(emoji)
+                                    showEmojiPickerDialog = false
+                                }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(text = emoji, fontSize = 22.sp)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showEmojiPickerDialog = false }) {
+                    Text("Đóng")
+                }
+            }
+        )
     }
 }
 
@@ -642,7 +1210,6 @@ private fun NoteImageBlock(
         }
     )
 }
-
 
 @Composable
 private fun NoteAudioBlock(
@@ -759,10 +1326,9 @@ internal fun formatAudioDuration(durationMs: Long): String {
     return "%d:%02d".format(minutes, seconds)
 }
 
-
 /**
- * Extracts clean, human-readable plain text from rich-text JSON content.
- * Used for notifications, previews, and search indexing without showing raw JSON blocks.
+- Extracts clean, human-readable plain text from rich-text JSON content.
+- Used for notifications, previews, and search indexing without showing raw JSON blocks.
  */
 fun getNotePlainText(content: String): String {
     if (content.isBlank()) return ""

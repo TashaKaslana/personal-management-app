@@ -59,7 +59,8 @@ import kotlinx.coroutines.delay
 import java.io.File
 
 @Composable
-fun NoteCardActionsBottom(    viewModel: NoteEditViewModel? = null,
+fun NoteCardActionsBottom(
+    viewModel: NoteEditViewModel? = null,
 ) {
     var showThemeDialog by remember { mutableStateOf(false) }
     var showStyleMenu by remember { mutableStateOf(false) }
@@ -144,7 +145,6 @@ fun NoteCardActionsBottom(    viewModel: NoteEditViewModel? = null,
                 selected = viewModel?.note?.backgroundColor.orEmpty(),
                 onSelect = {
                     viewModel?.updateBackground(it)
-//                showThemeDialog = false // it should be preview state instead close immediately
                 },
                 onPickImage = { uri -> viewModel?.updateBackgroundImageFromUri(uri) },
                 onDismiss = { showThemeDialog = false }
