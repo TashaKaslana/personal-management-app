@@ -119,7 +119,14 @@ class FeedbackControllerTest {
     }
 
     @Test
-    void getStatistics_shouldReturnOkWithStats_whenAuthenticated() throws Exception {
+    void getStatistics_shouldReturnForbidden_whenUserRoleIsStandardUser() throws Exception {
+        mockMvc.perform(get("/feedbacks/stats")
+                        .with(user(UUID.randomUUID().toString()).roles("USER")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void getStatistics_shouldReturnOkWithStats_whenAuthenticatedAsAdmin() throws Exception {
         when(feedbackService.getStatistics()).thenReturn(new FeedbackStatsDto(
                 10L,
                 6L,
@@ -137,7 +144,7 @@ class FeedbackControllerTest {
                         FeedbackType.OTHER, 0L)));
 
         mockMvc.perform(get("/feedbacks/stats")
-                        .with(user(UUID.randomUUID().toString())))
+                        .with(user(UUID.randomUUID().toString()).roles("ADMIN")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.totalCount").value(10))
@@ -149,7 +156,7 @@ class FeedbackControllerTest {
     }
 
     @Test
-    void getAllFeedbacks_shouldReturnPaginatedList_whenAuthenticated() throws Exception {
+    void getAllFeedbacks_shouldReturnPaginatedList_whenAuthenticatedAsModeration() throws Exception {
         UUID feedbackId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
         OffsetDateTime now = OffsetDateTime.now();
@@ -170,7 +177,7 @@ class FeedbackControllerTest {
         mockMvc.perform(get("/feedbacks")
                         .param("status", "OPEN")
                         .param("feedbackType", "FEATURE_REQUEST")
-                        .with(user(UUID.randomUUID().toString())))
+                        .with(user(UUID.randomUUID().toString()).roles("MODERATION")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data[0].id").value(feedbackId.toString()))
@@ -195,7 +202,7 @@ class FeedbackControllerTest {
                 now));
 
         mockMvc.perform(patch("/feedbacks/{id}/status", feedbackId)
-                        .with(user(UUID.randomUUID().toString()))
+                        .with(user(UUID.randomUUID().toString()).roles("ADMIN"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"RESOLVED\",\"adminNote\":\"Fixed\"}"))
                 .andExpect(status().isOk())
@@ -207,7 +214,7 @@ class FeedbackControllerTest {
     @Test
     void updateFeedbackStatus_shouldReturnBadRequest_whenStatusMissing() throws Exception {
         mockMvc.perform(patch("/feedbacks/{id}/status", UUID.randomUUID())
-                        .with(user(UUID.randomUUID().toString()))
+                        .with(user(UUID.randomUUID().toString()).roles("ADMIN"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"adminNote\":\"Missing status\"}"))
                 .andExpect(status().isBadRequest())
