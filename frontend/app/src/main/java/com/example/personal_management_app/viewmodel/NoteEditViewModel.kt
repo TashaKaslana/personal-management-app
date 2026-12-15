@@ -276,6 +276,9 @@ class NoteEditViewModel @Inject constructor(
     var caret by mutableStateOf(NoteCaret())
         private set
 
+    var bodyFocusRevision by mutableStateOf(0L)
+        private set
+
     /** Panel that should grab focus once, right after it got inserted. */
     var pendingPanelFocusId by mutableStateOf<String?>(null)
         private set
@@ -743,6 +746,19 @@ class NoteEditViewModel @Inject constructor(
         val engine = ensureCrdtEngine() ?: return
         val res = engine.applyTextDiff(id, current.text, text)
         applyCrdtProjection(res.projection, markLocalDirty = true)
+    }
+
+    fun focusNoteBody() {
+        val textBlock = blocks.filterIsInstance<NoteBlock.Text>().lastOrNull()
+            ?: NoteBlock.Text(newNoteBlockId(), "").also { newBlock ->
+                val engine = ensureCrdtEngine() ?: return
+                val result = engine.upsertBlock(newBlock, index = blocks.size)
+                applyCrdtProjection(result.projection, markLocalDirty = true)
+            }
+        caret = NoteCaret(NoteStyleTarget.Text, textBlock.id, textBlock.text.length, textBlock.text.length)
+        activePanelId = null
+        bodyFocusRevision += 1L
+        schedulePresenceUpdate(isTyping = false)
     }
 
     fun setCheckboxChecked(id: String, checked: Boolean) {

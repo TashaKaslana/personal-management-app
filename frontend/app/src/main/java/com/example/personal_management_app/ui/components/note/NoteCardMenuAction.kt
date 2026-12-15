@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +48,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.personal_management_app.utils.toComposeColor
 import com.example.personal_management_app.viewmodel.NoteEditViewModel
 import com.example.personal_management_app.viewmodel.TagViewModel
+import com.example.personal_management_app.data.entities.tagColors
+import kotlinx.coroutines.launch
 
 @Composable
 fun NoteCardMenuAction(
@@ -56,6 +59,7 @@ fun NoteCardMenuAction(
     tagViewModel: TagViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showTagDialog by remember { mutableStateOf(false) }
     var showPanelDialog by remember { mutableStateOf(false) }
     val tags by tagViewModel.tags.collectAsStateWithLifecycle()
@@ -126,6 +130,9 @@ fun NoteCardMenuAction(
     if (showTagDialog) {
         val selected = viewModel?.note?.tags.orEmpty()
         var query by remember { mutableStateOf("") }
+        var newTagName by remember { mutableStateOf("") }
+        var newTagColor by remember { mutableStateOf(tagColors.first()) }
+        var tagError by remember { mutableStateOf<String?>(null) }
         val visible = remember(tags, query) {
             tags.filter { it.name.contains(query.trim(), ignoreCase = true) }
         }
@@ -142,6 +149,29 @@ fun NoteCardMenuAction(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedTextField(
+                        value = newTagName,
+                        onValueChange = { newTagName = it; tagError = null },
+                        label = { Text("Tạo nhãn mới") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Màu nhãn", style = MaterialTheme.typography.labelMedium)
+                    tagColors.chunked(6).forEach { rowColors ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rowColors.forEach { color ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(color.toComposeColor())
+                                        .border(if (newTagColor == color) 2.dp else 1.dp, if (newTagColor == color) MaterialTheme.colorScheme.primary else Color.LightGray, CircleShape)
+                                        .clickable { newTagColor = color }
+                                )
+                            }
+                        }
+                    }
+                    tagError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Column(
                         modifier = Modifier
                             .heightIn(max = 280.dp)
@@ -190,12 +220,29 @@ fun NoteCardMenuAction(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    viewModel?.clearTags()
-                    viewModel?.saveTagsIfExisting()
-                    showTagDialog = false
-                }) {
-                    Text("Bỏ nhãn")
+                Row {
+                    TextButton(onClick = {
+                        viewModel?.clearTags()
+                        viewModel?.saveTagsIfExisting()
+                        showTagDialog = false
+                    }) { Text("Bỏ nhãn") }
+                    TextButton(
+                        enabled = newTagName.isNotBlank(),
+                        onClick = {
+                            val name = newTagName.trim()
+                            scope.launch {
+                                val existing = tags.firstOrNull { it.name.equals(name, ignoreCase = true) }
+                                val error = if (existing != null) null else tagViewModel.save(null, name, newTagColor)
+                                if (error == null) {
+                                    val tagToAdd = existing?.name ?: name
+                                    if (tagToAdd !in selected) viewModel?.toggleTag(tagToAdd)
+                                    viewModel?.saveTagsIfExisting()
+                                    newTagName = ""
+                                    tagError = null
+                                } else tagError = error
+                            }
+                        }
+                    ) { Text("Tạo và thêm") }
                 }
             },
             dismissButton = {

@@ -392,6 +392,7 @@ fun NoteEditScreen(
                     onTitleUpdate = { title, start, end ->
                         viewModel.updateTitle(title, start, end)
                     },
+                    onBodyBlankClick = viewModel::focusNoteBody,
                     titleSpans = viewModel.titleSpans,
                     onContentUpdate = {
                         viewModel.updateContent(it)
@@ -408,6 +409,7 @@ fun NoteEditScreen(
                             textStyle = note.contentStyle.toCompose().copy(color = contentColor),
                             parentBackground = note.backgroundColor,
                             onTextChange = viewModel::updateTextBlock,
+                            bodyFocusRevision = viewModel.bodyFocusRevision,
                             onCheckboxChecked = viewModel::setCheckboxChecked,
                             onCheckboxLabelChange = viewModel::updateCheckboxLabel,
                             onModelTitleChange = viewModel::updateModelTitle,

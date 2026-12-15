@@ -1,6 +1,8 @@
 package com.example.personal_management_app.ui.components.note
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -52,6 +55,7 @@ fun NoteCardTextEditor(
     modifier: Modifier = Modifier,
     note: NoteEditDto,
     onTitleUpdate: (String, Int, Int) -> Unit,
+    onBodyBlankClick: () -> Unit = {},
     onContentUpdate: (String) -> Unit,
     titleSpans: List<NoteTextSpan> = emptyList(),
     contentColor: Color = Color.Black,
@@ -62,6 +66,7 @@ fun NoteCardTextEditor(
     activeCollaborators: List<CollaboratorPresence> = emptyList(),
 ) {
     val scrollState = rememberScrollState()
+    val blankAreaInteraction = remember { MutableInteractionSource() }
     var bodyState by remember { mutableStateOf(note.content) }
     val titleOverride = if (
         caretOverride != null &&
@@ -77,7 +82,13 @@ fun NoteCardTextEditor(
         modifier = modifier
             .fillMaxWidth()
             .background(Color.Transparent)
-            .verticalScroll(scrollState),
+            .verticalScroll(scrollState)
+            .clickable(
+                enabled = !readOnly && bodyContent != null,
+                interactionSource = blankAreaInteraction,
+                indication = null,
+                onClick = onBodyBlankClick
+            ),
     ) {
         //title
         NoteStyledField(
@@ -95,7 +106,9 @@ fun NoteCardTextEditor(
         )
 
         if (bodyContent != null) {
-            bodyContent()
+            Column(modifier = Modifier.fillMaxWidth().heightIn(min = 480.dp)) {
+                bodyContent()
+            }
         } else {
             BasicTextField(
                 value = bodyState,
