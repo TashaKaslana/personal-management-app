@@ -3,20 +3,25 @@ package com.example.personal_management_app.ui.screen.tag
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +44,7 @@ import com.example.personal_management_app.viewmodel.TagViewModel
 import retrofit2.HttpException
 import java.io.IOException
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TagScreen(
     modifier: Modifier = Modifier,
@@ -53,6 +59,7 @@ fun TagScreen(
     var pendingDelete by remember { mutableStateOf<TagEntity?>(null) }
 
     val tags by viewModel.tags.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val visible = remember(tags, searchQuery) { viewModel.filter(searchQuery) }
 
     MainLayout(
@@ -88,28 +95,42 @@ fun TagScreen(
                 Text("Thêm nhãn", modifier = Modifier.padding(start = 8.dp))
             }
 
-            if (visible.isEmpty()) {
-                Text(
-                    text = if (searchQuery.isBlank()) "Chưa có nhãn" else "Không tìm thấy nhãn",
-                    color = Color.Gray,
-                    fontSize = 14.sp
-                )
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(visible, key = { it.id }) { tag ->
-                        TagCard(
-                            tag = tag,
-                            noteCount = viewModel.noteCount(tag.name),
-                            onEdit = {
-                                editing = tag
-                                editorError = null
-                                showEditor = true
-                            },
-                            onDelete = { pendingDelete = tag }
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = { viewModel.refresh() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                if (visible.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = if (searchQuery.isBlank()) "Chưa có nhãn" else "Không tìm thấy nhãn",
+                            color = Color.Gray,
+                            fontSize = 14.sp
                         )
+                    }
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(visible, key = { it.id }) { tag ->
+                            TagCard(
+                                tag = tag,
+                                noteCount = viewModel.noteCount(tag.name),
+                                onEdit = {
+                                    editing = tag
+                                    editorError = null
+                                    showEditor = true
+                                },
+                                onDelete = { pendingDelete = tag }
+                            )
+                        }
                     }
                 }
             }

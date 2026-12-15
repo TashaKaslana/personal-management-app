@@ -1,6 +1,7 @@
 package com.example.personal_management_app.ui.screen.reminder
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -14,12 +15,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccessTime
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -63,6 +68,7 @@ import com.example.personal_management_app.viewmodel.NoteViewModel
 import com.example.personal_management_app.viewmodel.ReminderViewModel
 import com.example.personal_management_app.viewmodel.TagViewModel
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReminderScreen(
     modifier: Modifier = Modifier,
@@ -73,6 +79,7 @@ fun ReminderScreen(
 ) {
     var searchQuery by remember { mutableStateOf("") }
     val notes by viewModel.notes.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val tags by tagViewModel.tags.collectAsStateWithLifecycle()
     val tagColors = remember(tags) { tags.associate { it.name to it.color } }
     val context = LocalContext.current
@@ -119,101 +126,114 @@ fun ReminderScreen(
             )
         }
     ) { innerPadding ->
-        Column(
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = {
+                viewModel.refresh(onComplete = { reminderViewModel.syncAlarms() })
+            },
             modifier = modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp)
         ) {
             if (reminderList.isEmpty()) {
-                EmptySearchState(
-                    query = searchQuery,
-                    onClear = { searchQuery = "" },
-                    emptyMessage = if (searchQuery.isNotBlank()) "Không tìm thấy lời nhắc phù hợp" else "Chưa có lời nhắc nào"
-                )
-            } else {
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = if (searchQuery.isNotBlank()) "KẾT QUẢ TÌM KIẾM (${reminderList.size})" else "SẮP TỚI",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.Gray,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-                LazyVerticalStaggeredGrid(
-                    columns = StaggeredGridCells.Fixed(2),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalItemSpacing = 10.dp,
-                    modifier = Modifier.fillMaxSize()
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
                 ) {
-                items(reminderList, key = { it.id }) { note ->
-                    val contentColor = noteContentColor(note.backgroundColor)
-                    NoteThemedSurface(
-                        background = note.backgroundColor,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { navController.navigate("notes/${note.id}/edit") }
+                    EmptySearchState(
+                        query = searchQuery,
+                        onClear = { searchQuery = "" },
+                        emptyMessage = if (searchQuery.isNotBlank()) "Không tìm thấy lời nhắc phù hợp" else "Chưa có lời nhắc nào"
+                    )
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = if (searchQuery.isNotBlank()) "KẾT QUẢ TÌM KIẾM (${reminderList.size})" else "SẮP TỚI",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.Gray,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    LazyVerticalStaggeredGrid(
+                        columns = StaggeredGridCells.Fixed(2),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalItemSpacing = 10.dp,
+                        modifier = Modifier.fillMaxSize()
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp)
-                        ) {
-                            Text(
-                                text = buildStyledText(note.title, loadTitleSpans(note.content)),
-                                style = note.titleStyle.toCompose().copy(
-                                    color = contentColor,
-                                    fontSize = when {
-                                        note.titleStyle.fontSize >= NoteHeading.H1.fontSize -> 16.sp
-                                        note.titleStyle.fontSize >= NoteHeading.H2.fontSize -> 14.sp
-                                        else -> 13.sp
-                                    }
-                                ),
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis
-                            )
-
-                            Spacer(modifier = Modifier.height(6.dp))
-                            NoteContentPreview(
-                                content = note.content,
-                                contentColor = contentColor
-                            )
-
-                            if (note.tags.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    maxLines = 2
+                        items(reminderList, key = { it.id }) { note ->
+                            val contentColor = noteContentColor(note.backgroundColor)
+                            NoteThemedSurface(
+                                background = note.backgroundColor,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { navController.navigate("notes/${note.id}/edit") }
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp)
                                 ) {
-                                    note.tags.forEach { name ->
-                                        TagChip(name = name, color = tagColors[name])
-                                    }
-                                }
-                            }
+                                    Text(
+                                        text = buildStyledText(note.title, loadTitleSpans(note.content)),
+                                        style = note.titleStyle.toCompose().copy(
+                                            color = contentColor,
+                                            fontSize = when {
+                                                note.titleStyle.fontSize >= NoteHeading.H1.fontSize -> 16.sp
+                                                note.titleStyle.fontSize >= NoteHeading.H2.fontSize -> 14.sp
+                                                else -> 13.sp
+                                            }
+                                        ),
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
 
-                            note.reminder?.let { reminder ->
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color.White.copy(alpha = 0.6f)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.AccessTime,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(11.dp),
-                                            tint = Color.DarkGray
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = reminder.label(),
-                                            fontSize = 10.sp,
-                                            color = Color.DarkGray,
-                                            fontWeight = FontWeight.Medium
-                                        )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    NoteContentPreview(
+                                        content = note.content,
+                                        contentColor = contentColor
+                                    )
+
+                                    if (note.tags.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            maxLines = 2
+                                        ) {
+                                            note.tags.forEach { name ->
+                                                TagChip(name = name, color = tagColors[name])
+                                            }
+                                        }
+                                    }
+
+                                    note.reminder?.let { reminder ->
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = Color.White.copy(alpha = 0.6f)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.AccessTime,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(11.dp),
+                                                    tint = Color.DarkGray
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = reminder.label(),
+                                                    fontSize = 10.sp,
+                                                    color = Color.DarkGray,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -222,6 +242,5 @@ fun ReminderScreen(
                 }
             }
         }
-    }
 }
 }

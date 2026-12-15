@@ -14,16 +14,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +49,7 @@ import com.example.personal_management_app.ui.components.main_layout.MainTopBar
 import com.example.personal_management_app.ui.layouts.MainLayout
 import com.example.personal_management_app.viewmodel.NoteViewModel
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrashScreen(
     modifier: Modifier = Modifier,
@@ -57,6 +62,7 @@ fun TrashScreen(
     var showEmptyTrashDialog by remember { mutableStateOf(false) }
 
     val trashNotes by viewModel.trashNotes.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val trashList = remember(trashNotes, searchQuery) {
         viewModel.filterTrash(query = searchQuery)
     }
@@ -115,52 +121,61 @@ fun TrashScreen(
                 }
             }
 
-            if (trashList.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = 80.dp),
-                    contentAlignment = Alignment.TopCenter
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = { viewModel.refresh() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                if (trashList.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(top = 80.dp),
+                        contentAlignment = Alignment.TopCenter
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = null,
-                            tint = Color.Gray.copy(alpha = 0.5f),
-                            modifier = Modifier.size(80.dp)
-                        )
-                        Text(
-                            text = if (searchQuery.isBlank()) "Thùng rác trống" else "Không tìm thấy ghi chú phù hợp",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.Gray
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = null,
+                                tint = Color.Gray.copy(alpha = 0.5f),
+                                modifier = Modifier.size(80.dp)
+                            )
+                            Text(
+                                text = if (searchQuery.isBlank()) "Thùng rác trống" else "Không tìm thấy ghi chú phù hợp",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.Gray
+                            )
+                        }
                     }
-                }
-            } else {
-                LazyVerticalStaggeredGrid(
-                    columns = StaggeredGridCells.Fixed(2),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalItemSpacing = 10.dp,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(trashList, key = { it.id }) { item ->
-                        TrashCard(
-                            note = item,
-                            onClick = {
-                                navController.navigate("notes/${item.id}/edit")
-                            },
-                            onRestore = {
-                                viewModel.restoreNote(item.id)
-                                Toast.makeText(context, "Đã khôi phục ghi chú", Toast.LENGTH_SHORT).show()
-                            },
-                            onDeleteForever = {
-                                noteToDeleteForever = item
-                            }
-                        )
+                } else {
+                    LazyVerticalStaggeredGrid(
+                        columns = StaggeredGridCells.Fixed(2),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalItemSpacing = 10.dp,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(trashList, key = { it.id }) { item ->
+                            TrashCard(
+                                note = item,
+                                onClick = {
+                                    navController.navigate("notes/${item.id}/edit")
+                                },
+                                onRestore = {
+                                    viewModel.restoreNote(item.id)
+                                    Toast.makeText(context, "Đã khôi phục ghi chú", Toast.LENGTH_SHORT).show()
+                                },
+                                onDeleteForever = {
+                                    noteToDeleteForever = item
+                                }
+                            )
+                        }
                     }
                 }
             }

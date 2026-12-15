@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.personal_management_app.core.service.SessionManager
 import com.example.personal_management_app.data.entities.NotificationEntity
+import com.example.personal_management_app.data.local.sync.SyncDomain
 import com.example.personal_management_app.data.repositories.NotificationRepository
 import com.example.personal_management_app.data.sync.SyncEngine
 import com.example.personal_management_app.data.sync.SyncEvent
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 enum class NotificationFilter {
@@ -33,6 +35,9 @@ class NotificationViewModel @Inject constructor(
 
     private val _selectedFilter = MutableStateFlow(NotificationFilter.ALL)
     val selectedFilter: StateFlow<NotificationFilter> = _selectedFilter.asStateFlow()
+
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
     val isOnline: StateFlow<Boolean> = syncEngine.isOnline
     val syncEvents: SharedFlow<SyncEvent> = syncEngine.events
@@ -65,6 +70,18 @@ class NotificationViewModel @Inject constructor(
 
     fun refresh() {
         notificationRepository.refresh()
+    }
+
+    fun pullToRefresh() {
+        if (_isRefreshing.value) return
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            try {
+                syncEngine.syncNow(setOf(SyncDomain.NOTIFICATION))
+            } finally {
+                _isRefreshing.value = false
+            }
+        }
     }
 
     fun markAsRead(notificationId: String) {

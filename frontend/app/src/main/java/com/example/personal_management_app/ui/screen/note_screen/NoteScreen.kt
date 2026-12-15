@@ -17,9 +17,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +32,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +65,7 @@ import com.example.personal_management_app.ui.layouts.MainLayout
 import com.example.personal_management_app.viewmodel.NoteViewModel
 import com.example.personal_management_app.viewmodel.TagViewModel
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NoteScreen(
     modifier: Modifier = Modifier,
@@ -72,6 +77,7 @@ fun NoteScreen(
     val notes by viewModel.notes.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val maintenanceState by viewModel.maintenanceState.collectAsStateWithLifecycle()
     val tags by tagViewModel.tags.collectAsStateWithLifecycle()
     val tagColors = remember(tags) { tags.associate { it.name to it.color } }
@@ -200,104 +206,115 @@ fun NoteScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            if (notesList.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (searchQuery.isNotBlank()) {
-                            "Không tìm thấy ghi chú nào phù hợp với \"$searchQuery\""
-                        } else {
-                            "Chưa có ghi chú nào.\nNhấn nút '+' bên dưới để tạo ghi chú mới!"
-                        },
-                        fontSize = 15.sp,
-                        color = Color.Gray,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            } else {
-                val headerText = if (searchQuery.isNotBlank()) {
-                    "KẾT QUẢ TÌM KIẾM (${notesList.size})"
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = { viewModel.refresh() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                if (notesList.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (searchQuery.isNotBlank()) {
+                                "Không tìm thấy ghi chú nào phù hợp với \"$searchQuery\""
+                            } else {
+                                "Chưa có ghi chú nào.\nNhấn nút '+' bên dưới để tạo ghi chú mới!"
+                            },
+                            fontSize = 15.sp,
+                            color = Color.Gray,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 } else {
-                    val hasPinned = notesList.any { it.isPinned }
-                    if (hasPinned) "ĐÃ GHIM" else "TẤT CẢ GHI CHÚ"
-                }
+                    val headerText = if (searchQuery.isNotBlank()) {
+                        "KẾT QUẢ TÌM KIẾM (${notesList.size})"
+                    } else {
+                        val hasPinned = notesList.any { it.isPinned }
+                        if (hasPinned) "ĐÃ GHIM" else "TẤT CẢ GHI CHÚ"
+                    }
 
-                Text(
-                    text = headerText,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.Gray,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Text(
+                            text = headerText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.Gray,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
 
-                LazyVerticalStaggeredGrid(
-                    columns = StaggeredGridCells.Fixed(2),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalItemSpacing = 10.dp,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(notesList, key = { it.id }) { note ->
-                        val contentColor = noteContentColor(note.backgroundColor)
-                        NoteThemedSurface(
-                            background = note.backgroundColor,
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = {
-                                Log.d(TAG, "NoteScreen: ${note.id}")
-                                navController.navigate("notes/${note.id}/edit")
-                            }
+                        LazyVerticalStaggeredGrid(
+                            columns = StaggeredGridCells.Fixed(2),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalItemSpacing = 10.dp,
+                            modifier = Modifier.fillMaxSize()
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp)
-                            ) {
-                                Text(
-                                    text = buildStyledText(
-                                        note.title,
-                                        loadTitleSpans(note.content)
-                                    ),
-                                    style = note.titleStyle.toCompose().copy(
-                                        color = contentColor,
-                                        fontSize = when {
-                                            note.titleStyle.fontSize >= NoteHeading.H1.fontSize -> 16.sp
-                                            note.titleStyle.fontSize >= NoteHeading.H2.fontSize -> 14.sp
-                                            else -> 13.sp
-                                        }
-                                    ),
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                NoteContentPreview(
-                                    content = note.content,
-                                    contentColor = contentColor
-                                )
-                                if (note.tags.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                        maxLines = 2
+                            items(notesList, key = { it.id }) { note ->
+                                val contentColor = noteContentColor(note.backgroundColor)
+                                NoteThemedSurface(
+                                    background = note.backgroundColor,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        Log.d(TAG, "NoteScreen: ${note.id}")
+                                        navController.navigate("notes/${note.id}/edit")
+                                    }
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp)
                                     ) {
-                                        note.tags.forEach { name ->
-                                            TagChip(
-                                                name = name,
-                                                color = tagColors[name]
-                                            )
+                                        Text(
+                                            text = buildStyledText(
+                                                note.title,
+                                                loadTitleSpans(note.content)
+                                            ),
+                                            style = note.titleStyle.toCompose().copy(
+                                                color = contentColor,
+                                                fontSize = when {
+                                                    note.titleStyle.fontSize >= NoteHeading.H1.fontSize -> 16.sp
+                                                    note.titleStyle.fontSize >= NoteHeading.H2.fontSize -> 14.sp
+                                                    else -> 13.sp
+                                                }
+                                            ),
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        NoteContentPreview(
+                                            content = note.content,
+                                            contentColor = contentColor
+                                        )
+                                        if (note.tags.isNotEmpty()) {
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                maxLines = 2
+                                            ) {
+                                                note.tags.forEach { name ->
+                                                    TagChip(
+                                                        name = name,
+                                                        color = tagColors[name]
+                                                    )
+                                                }
+                                            }
                                         }
+                                        NoteSyncIndicators(
+                                            syncState = note.syncState,
+                                            isConflictCopy = note.isConflictCopy,
+                                            contentColor = contentColor,
+                                            isShared = note.collaboratorCount > 0 || !note.accessRole.equals("OWNER", ignoreCase = true),
+                                            modifier = Modifier.padding(top = 6.dp)
+                                        )
                                     }
                                 }
-                                NoteSyncIndicators(
-                                    syncState = note.syncState,
-                                    isConflictCopy = note.isConflictCopy,
-                                    contentColor = contentColor,
-                                    isShared = note.collaboratorCount > 0 || !note.accessRole.equals("OWNER", ignoreCase = true),
-                                    modifier = Modifier.padding(top = 6.dp)
-                                )
                             }
                         }
                     }
