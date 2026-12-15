@@ -7,8 +7,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.personal_management_app.core.auth.GoogleSignInHelper
 import com.example.personal_management_app.core.service.SessionManager
 import com.example.personal_management_app.data.entities.ProfileEntity
+import com.example.personal_management_app.data.local.entities.MediaScopeValues
+import com.example.personal_management_app.data.repositories.MediaRepository
 import com.example.personal_management_app.data.repositories.UserRepository
-import com.example.personal_management_app.utils.copyUriToAvatarStorage
 import com.example.personal_management_app.utils.deleteAvatarFile
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,6 +25,7 @@ import javax.inject.Inject
 class ProfileViewModel @Inject constructor(
     private val sessionManager: SessionManager,
     private val userRepository: UserRepository,
+    private val mediaRepository: MediaRepository,
     private val googleSignInHelper: GoogleSignInHelper
 ) : ViewModel() {
 
@@ -51,11 +53,11 @@ class ProfileViewModel @Inject constructor(
         return userRepository.getProfile(userId)
     }
 
-    fun uploadAvatar(context: Context, uri: Uri): String? {
+    suspend fun uploadAvatar(uri: Uri): String? {
         val userId = currentUserId ?: return null
-        val savedPath = copyUriToAvatarStorage(context, uri, userId) ?: return null
-        userRepository.updateAvatar(userId, savedPath)
-        return savedPath
+        val mediaRef = mediaRepository.stageImage(uri, MediaScopeValues.AVATAR) ?: return null
+        userRepository.updateAvatar(userId, mediaRef)
+        return mediaRef
     }
 
     fun removeAvatar(context: Context) {

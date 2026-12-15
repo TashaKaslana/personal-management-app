@@ -43,7 +43,6 @@ import com.example.personal_management_app.ui.components.profile.ProfileActionBu
 import com.example.personal_management_app.ui.components.profile.ProfileAvatarSection
 import com.example.personal_management_app.ui.components.profile.ProfileInfoForm
 import com.example.personal_management_app.ui.components.profile.ProfileSecurityForm
-import com.example.personal_management_app.utils.loadAvatarBitmap
 import com.example.personal_management_app.viewmodel.ProfileViewModel
 import retrofit2.HttpException
 import java.io.IOException
@@ -120,19 +119,7 @@ fun ProfileScreen(
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isErrorState by remember { mutableStateOf(false) }
 
-    val avatarBitmap = remember(currentProfile.avatar, selectedImageUri) {
-        if (selectedImageUri != null) {
-            try {
-                context.contentResolver.openInputStream(selectedImageUri!!)?.use { stream ->
-                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                }
-            } catch (_: Exception) {
-                loadAvatarBitmap(context, currentProfile.avatar)
-            }
-        } else {
-            loadAvatarBitmap(context, currentProfile.avatar)
-        }
-    }
+    val avatarModel: Any? = selectedImageUri ?: currentProfile.avatar?.takeIf { it.isNotBlank() }
 
     Scaffold(
         topBar = {
@@ -172,17 +159,20 @@ fun ProfileScreen(
             ProfileAvatarSection(
                 name = nameInput,
                 username = usernameInput,
-                avatarBitmap = avatarBitmap,
-                hasCustomAvatar = avatarBitmap != null || !currentProfile.avatar.isNullOrBlank(),
+                avatarModel = avatarModel,
+                hasCustomAvatar = avatarModel != null,
                 onPickImage = { uri ->
                     selectedImageUri = uri
-                    val saved = viewModel.uploadAvatar(context, uri)
-                    if (saved != null) {
-                        statusMessage = "Đã tải lên và lưu ảnh đại diện mới thành công!"
-                        isErrorState = false
-                    } else {
-                        statusMessage = "Không thể lưu ảnh đại diện!"
-                        isErrorState = true
+                    requestScope.launch {
+                        val saved = viewModel.uploadAvatar(uri)
+                        if (saved != null) {
+                            selectedImageUri = null
+                            statusMessage = "Đã tải lên và lưu ảnh đại diện mới thành công!"
+                            isErrorState = false
+                        } else {
+                            statusMessage = "Không thể lưu ảnh đại diện!"
+                            isErrorState = true
+                        }
                     }
                 },
                 onRemoveImage = {

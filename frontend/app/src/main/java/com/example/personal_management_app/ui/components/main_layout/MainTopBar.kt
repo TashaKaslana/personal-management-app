@@ -39,8 +39,8 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import coil3.compose.SubcomposeAsyncImage
 import com.example.personal_management_app.utils.getInitials
-import com.example.personal_management_app.utils.loadAvatarBitmap
 import com.example.personal_management_app.viewmodel.ProfileViewModel
 
 @Composable
@@ -56,9 +56,7 @@ fun MainTopBar(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val profile by profileViewModel.profileFlow.collectAsStateWithLifecycle()
-    val avatarBitmap = remember(profile?.avatar) {
-        loadAvatarBitmap(context, profile?.avatar)
-    }
+    val avatarModel = profile?.avatar?.takeIf { it.isNotBlank() }
 
     OutlinedTextField(
         value = searchQuery,
@@ -112,14 +110,35 @@ fun MainTopBar(
                         }
                 ) {
                     val currentName = profile?.name
-                    if (avatarBitmap != null) {
-                        Image(
-                            bitmap = avatarBitmap,
+                    if (avatarModel != null) {
+                        SubcomposeAsyncImage(
+                            model = avatarModel,
                             contentDescription = "Ảnh đại diện",
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clip(RoundedCornerShape(50)),
-                            contentScale = ContentScale.Crop
+                            contentScale = ContentScale.Crop,
+                            error = {
+                                if (!currentName.isNullOrBlank()) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = getInitials(currentName),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.DarkGray
+                                        )
+                                    }
+                                } else {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Person,
+                                            contentDescription = "Tài khoản",
+                                            tint = Color.DarkGray,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
                         )
                     } else if (!currentName.isNullOrBlank()) {
                         Box(contentAlignment = Alignment.Center) {

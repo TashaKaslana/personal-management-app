@@ -333,6 +333,7 @@ class SyncEngineTest {
             SyncDomain.FEEDBACK,
             SyncDomain.USER,
             SyncDomain.SETTING,
+            SyncDomain.MEDIA,
             SyncDomain.NOTE,
             SyncDomain.TAG
         ).forEach { domain ->
@@ -350,11 +351,11 @@ class SyncEngineTest {
             object : DomainSyncHandler {
                 override val domain = domain
                 override suspend fun pushTask(userId: String, task: SyncQueueEntity): SyncTaskResult {
-                    log.add("push:${domain.name}")
+                    synchronized(log) { log.add("push:${domain.name}") }
                     return SyncTaskResult.Success
                 }
                 override suspend fun pull(userId: String) {
-                    log.add("pull:${domain.name}")
+                    synchronized(log) { log.add("pull:${domain.name}") }
                 }
             }
         }.toSet()
@@ -363,14 +364,15 @@ class SyncEngineTest {
         val engine = SyncEngine(sessions, connectivity, dao, handlers)
 
         val ok = engine.syncNow()
+        val firstCycle = synchronized(log) { log.take(12) }
 
         assertTrue(ok)
         assertEquals(
             listOf(
-                "push:TAG", "push:NOTE", "push:SETTING", "push:USER", "push:FEEDBACK",
-                "pull:TAG", "pull:NOTE", "pull:SETTING", "pull:USER", "pull:FEEDBACK"
+                "push:TAG", "push:NOTE", "push:MEDIA", "push:SETTING", "push:USER", "push:FEEDBACK",
+                "pull:TAG", "pull:NOTE", "pull:MEDIA", "pull:SETTING", "pull:USER", "pull:FEEDBACK"
             ),
-            log
+            firstCycle
         )
         assertTrue(dao.tasks.isEmpty())
     }

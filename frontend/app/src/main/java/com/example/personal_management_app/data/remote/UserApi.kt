@@ -66,6 +66,12 @@ interface UserApi {
         @Body request: UpdateUserRequest,
     ): Response<ApiResponse<UserDto>>
 
+    @PUT("users/{id}/avatar")
+    suspend fun updateUserAvatar(
+        @Path("id") id: String,
+        @Body request: UpdateAvatarRequest,
+    ): Response<ApiResponse<UserDto>>
+
     @PUT("users/{id}/password")
     suspend fun updateUserPassword(
         @Path("id") id: String,

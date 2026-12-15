@@ -8,6 +8,7 @@ import com.example.personal_management_app.data.local.sync.SyncDomain
 import com.example.personal_management_app.data.local.sync.SyncOperation
 import com.example.personal_management_app.data.local.sync.SyncQueueCoalescer
 import com.example.personal_management_app.data.local.sync.SyncState
+import com.example.personal_management_app.data.media.MediaRef
 import com.example.personal_management_app.data.remote.*
 import com.example.personal_management_app.data.sync.SyncEngine
 import com.example.personal_management_app.dtos.AuthResult
@@ -64,8 +65,9 @@ class UserRepository @Inject constructor(
             (existingAvatar.startsWith("content://") || File(existingAvatar.removePrefix("file://")).exists())
 
         val resolvedAvatar = when {
+            MediaRef.isMediaRef(dto.avatarUrl) -> dto.avatarUrl
+            isRemoteUrl(dto.avatarUrl) -> dto.avatarUrl
             hasLocalAvatar -> existingAvatar
-            isRemoteUrl(dto.avatarUrl) -> downloadAvatarToStorage(context, dto.avatarUrl!!, id) ?: dto.avatarUrl
             else -> dto.avatarUrl ?: existingAvatar
         }
 
@@ -140,8 +142,32 @@ class UserRepository @Inject constructor(
     }
 
     fun updateAvatar(userId: String, avatarPath: String?): Boolean {
-        val user = userDao.getUserById(userId) ?: return false
-        userDao.updateAvatar(user.id, avatarPath)
-        return true
+        val now = System.currentTimeMillis()
+        var found = false
+
+        db.runInTransaction {
+            val existing = userDao.getUserById(userId) ?: return@runInTransaction
+            userDao.insertUser(
+                existing.copy(
+                    avatar = avatarPath,
+                    updatedAt = now,
+                    syncState = SyncState.PENDING_UPDATE
+                )
+            )
+            SyncQueueCoalescer.enqueue(
+                dao = syncQueueDao,
+                userId = userId,
+                domain = SyncDomain.USER,
+                entityId = userId,
+                operation = SyncOperation.UPDATE,
+                now = now
+            )
+            found = true
+        }
+
+        if (found) {
+            syncEngine.onTaskEnqueued(setOf(SyncDomain.USER))
+        }
+        return found
     }
 }

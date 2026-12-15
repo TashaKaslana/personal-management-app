@@ -45,7 +45,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
-import com.example.personal_management_app.utils.copyUriToNoteImageStorage
 import com.example.personal_management_app.viewmodel.NoteEditViewModel
 
 @Composable
@@ -125,6 +124,7 @@ fun NoteCardActionsBottom(    viewModel: NoteEditViewModel? = null,
             NoteThemeDialog(
                 selected = viewModel.panelBackground(focusedPanelId).orEmpty(),
                 onSelect = { viewModel.updatePanelBackground(focusedPanelId, it) },
+                onPickImage = { uri -> viewModel.updatePanelBackgroundImageFromUri(focusedPanelId, uri) },
                 onInherit = { viewModel.updatePanelBackground(focusedPanelId, null) },
                 onDismiss = { showThemeDialog = false }
             )
@@ -135,6 +135,7 @@ fun NoteCardActionsBottom(    viewModel: NoteEditViewModel? = null,
                     viewModel?.updateBackground(it)
 //                showThemeDialog = false // it should be preview state instead close immediately
                 },
+                onPickImage = { uri -> viewModel?.updateBackgroundImageFromUri(uri) },
                 onDismiss = { showThemeDialog = false }
             )
         }
@@ -262,14 +263,11 @@ fun NoteCardAddingAction(
     setIsExpanded: (Boolean) -> Unit,
     viewModel: NoteEditViewModel? = null,
 ) {
-    val context = LocalContext.current
-
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            val storedPath = copyUriToNoteImageStorage(context, uri)
-            viewModel?.addImage(storedPath ?: uri.toString())
+            viewModel?.addImageFromUri(uri)
         }
     }
 

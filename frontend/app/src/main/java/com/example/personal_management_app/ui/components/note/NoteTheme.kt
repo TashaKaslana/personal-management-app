@@ -1,6 +1,6 @@
 package com.example.personal_management_app.ui.components.note
 
-import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,11 +34,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
+import coil3.compose.AsyncImage
 import com.example.personal_management_app.utils.copyUriToNoteImageStorage
 import com.example.personal_management_app.utils.toComposeColor
 
@@ -125,7 +124,8 @@ fun NoteThemeDialog(
     selected: String,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
-    onInherit: (() -> Unit)? = null
+    onInherit: (() -> Unit)? = null,
+    onPickImage: ((Uri) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val inheriting = onInherit != null && selected.isBlank()
@@ -134,9 +134,13 @@ fun NoteThemeDialog(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            val storedPath = copyUriToNoteImageStorage(context, uri)
-            if (storedPath != null) {
-                onSelect(encodeNoteImageTheme(storedPath))
+            if (onPickImage != null) {
+                onPickImage(uri)
+            } else {
+                val storedPath = copyUriToNoteImageStorage(context, uri)
+                if (storedPath != null) {
+                    onSelect(encodeNoteImageTheme(storedPath))
+                }
             }
         }
     }
@@ -209,25 +213,10 @@ private fun NoteThemeImage(
     uri: String,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val bitmap = remember(uri) {
-        runCatching {
-            if (uri.startsWith("/")) {
-                BitmapFactory.decodeFile(uri)
-            } else {
-                context.contentResolver.openInputStream(uri.toUri())?.use {
-                    BitmapFactory.decodeStream(it)
-                }
-            }
-        }.getOrNull()
-    }
-
-    if (bitmap != null) {
-        Image(
-            bitmap = bitmap.asImageBitmap(),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = modifier
-        )
-    }
+    AsyncImage(
+        model = uri,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier
+    )
 }
