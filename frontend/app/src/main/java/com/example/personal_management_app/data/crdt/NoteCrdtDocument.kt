@@ -6,6 +6,7 @@ import com.example.personal_management_app.ui.components.note.NoteContentDocumen
 import com.example.personal_management_app.ui.components.note.NoteHeading
 import com.example.personal_management_app.ui.components.note.NoteInlineStyle
 import com.example.personal_management_app.ui.components.note.NotePanelType
+import com.example.personal_management_app.ui.components.note.newNoteBlockId
 import org.automerge.AmValue
 import org.automerge.ChangeHash
 import org.automerge.Cursor
@@ -19,39 +20,23 @@ import org.automerge.Transaction
 import kotlin.math.max
 import kotlin.math.min
 
-/**
- * Result of computing a minimal single-range prefix/suffix diff between two strings.
- */
 data class TextDiff(
     val start: Int,
     val deleteCount: Int,
     val inserted: String
 )
 
-/**
- * Captures a relative Automerge [Cursor] anchor for a single caret index.
- * When the caret sits at the very end of the text (`index == length`), it anchors
- * to the last character with [afterAnchoredChar] = true so insertions before the caret
- * shift it accurately while remote appends at the end do not yank the user's cursor.
- */
 data class CrdtCursorAnchor(
     val cursor: Cursor?,
     val afterAnchoredChar: Boolean,
     val fallbackIndex: Int
 )
 
-/**
- * Relative start/end selection snapshot captured before applying a remote CRDT delta.
- */
 data class CrdtSelectionSnapshot(
     val start: CrdtCursorAnchor,
     val end: CrdtCursorAnchor
 )
 
-/**
- * Computes a minimal O(N) single-splice diff from [oldText] to [newText].
- * Returns null if the strings are identical.
- */
 fun computeTextDiff(oldText: String, newText: String): TextDiff? {
     if (oldText == newText) return null
     val shared = min(oldText.length, newText.length)
@@ -76,10 +61,6 @@ fun computeTextDiff(oldText: String, newText: String): TextDiff? {
     )
 }
 
-/**
- * Clean Kotlin wrapper around an Automerge [Document] for a single Note.
- * Encapsulates all Automerge JNI calls so UI/ViewModels never deal with raw [ObjectId]s.
- */
 class NoteCrdtDocument private constructor(
     private val doc: Document
 ) : AutoCloseable {
@@ -103,10 +84,6 @@ class NoteCrdtDocument private constructor(
         return NoteCrdtDocument(forked)
     }
 
-    /**
-     * Applies a character-level diff to the note's title CRDT text.
-     * Returns the minimal incremental binary delta, or null if no change occurred.
-     */
     fun applyTitleDiff(oldTitle: String, newTitle: String): ByteArray? {
         if (oldTitle == newTitle) return null
         return mutate { tx ->
@@ -118,9 +95,6 @@ class NoteCrdtDocument private constructor(
         }
     }
 
-    /**
-     * Marks or unmarks an inline style range on the note's title CRDT text.
-     */
     fun applyTitleInlineMark(
         start: Int,
         end: Int,
@@ -133,9 +107,6 @@ class NoteCrdtDocument private constructor(
         }
     }
 
-    /**
-     * Clears all inline marks (bold, italic, underline) in [start]..[end] on the title CRDT text.
-     */
     fun clearTitleInlineMarks(start: Int, end: Int): ByteArray? {
         return mutate { tx ->
             val titleObj = ensureTextObject(tx, ObjectId.ROOT, NoteCrdtSchema.KEY_TITLE)
@@ -143,9 +114,6 @@ class NoteCrdtDocument private constructor(
         }
     }
 
-    /**
-     * Clears all inline marks across the entire title CRDT text.
-     */
     fun clearAllTitleInlineMarks(): ByteArray? {
         return mutate { tx ->
             val titleObj = ensureTextObject(tx, ObjectId.ROOT, NoteCrdtSchema.KEY_TITLE)
@@ -154,10 +122,6 @@ class NoteCrdtDocument private constructor(
         }
     }
 
-    /**
-     * Applies a character-level diff to the CRDT text of a block (Text.text, Checkbox.label, or ModelBox.title),
-     * searching recursively through nested ModelBoxes.
-     */
     fun applyTextDiff(blockId: String, oldText: String, newText: String): ByteArray? {
         if (oldText == newText) return null
         return mutate { tx ->
@@ -170,9 +134,6 @@ class NoteCrdtDocument private constructor(
         }
     }
 
-    /**
-     * Marks or unmarks an inline style range on a block's CRDT text (Text, Checkbox, or ModelBox title).
-     */
     fun applyInlineMark(
         blockId: String,
         start: Int,
@@ -187,9 +148,6 @@ class NoteCrdtDocument private constructor(
         }
     }
 
-    /**
-     * Clears all inline marks (bold, italic, underline) in [start]..[end] on a block's CRDT text.
-     */
     fun clearInlineMarks(blockId: String, start: Int, end: Int): ByteArray? {
         return mutate { tx ->
             val location = findBlockLocation(tx, blockId) ?: return@mutate false
@@ -198,9 +156,6 @@ class NoteCrdtDocument private constructor(
         }
     }
 
-    /**
-     * Clears all inline marks across the entire CRDT text of [blockId].
-     */
     fun clearAllBlockInlineMarks(blockId: String): ByteArray? {
         return mutate { tx ->
             val location = findBlockLocation(tx, blockId) ?: return@mutate false
@@ -233,10 +188,83 @@ class NoteCrdtDocument private constructor(
         }
     }
 
-    /**
-     * Replaces the root blocks list with [blocks] (used for bulk structural transforms
-     * such as toggling all blocks between text and checkboxes).
-     */
+    fun togglePanelReaction(blockId: String, emoji: String): ByteArray? {
+        return mutate { tx ->
+            val location = findBlockLocation(tx, blockId) ?: return@mutate false
+            val listObj = ensureListObject(tx, location.blockObj, NoteCrdtSchema.KEY_REACTIONS)
+            val items = tx.listItems(listObj).orElse(null) ?: emptyArray()
+            val existingIdx = items.indexOfFirst { (it as? AmValue.Str)?.value == emoji }
+            if (existingIdx >= 0) {
+                tx.delete(listObj, existingIdx.toLong())
+            } else {
+                tx.insert(listObj, items.size.toLong(), emoji)
+            }
+            true
+        }
+    }
+
+    fun togglePanelPin(blockId: String): ByteArray? {
+        return mutate { tx ->
+            val location = findBlockLocation(tx, blockId) ?: return@mutate false
+            val current = (tx.get(location.blockObj, NoteCrdtSchema.KEY_PINNED).orElse(null) as? AmValue.Bool)?.value ?: false
+            tx.set(location.blockObj, NoteCrdtSchema.KEY_PINNED, !current)
+            true
+        }
+    }
+
+    fun duplicatePanel(blockId: String): ByteArray? {
+        return mutate { tx ->
+            val location = findBlockLocation(tx, blockId) ?: return@mutate false
+            val existing = NoteCrdtProjector.readBlock(tx, location.blockObj) as? NoteBlock.ModelBox
+                ?: return@mutate false
+            val cloned = cloneModelBoxWithNewIds(existing)
+            val newMapObj = tx.insert(location.listObj, location.index + 1L, ObjectType.MAP)
+            NoteCrdtProjector.writeBlock(tx, newMapObj, cloned)
+            true
+        }
+    }
+
+    fun movePanel(blockId: String, delta: Int): ByteArray? {
+        return mutate { tx ->
+            val location = findBlockLocation(tx, blockId) ?: return@mutate false
+            val items = tx.listItems(location.listObj).orElse(null) ?: return@mutate false
+            val currentBlocks = items.mapNotNull { item ->
+                val mapVal = item as? AmValue.Map ?: return@mapNotNull null
+                NoteCrdtProjector.readBlock(tx, mapVal.id)
+            }
+            val idx = currentBlocks.indexOfFirst { it.id == blockId }
+            if (idx == -1) return@mutate false
+            val targetIdx = (idx + delta).coerceIn(0, currentBlocks.lastIndex)
+            if (idx == targetIdx) return@mutate false
+
+            val reordered = currentBlocks.toMutableList().apply {
+                val moved = removeAt(idx)
+                add(targetIdx, moved)
+            }
+            for (i in items.size - 1 downTo 0) {
+                tx.delete(location.listObj, i.toLong())
+            }
+            reordered.forEachIndexed { i, b ->
+                val blockMapObj = tx.insert(location.listObj, i.toLong(), ObjectType.MAP)
+                NoteCrdtProjector.writeBlock(tx, blockMapObj, b)
+            }
+            true
+        }
+    }
+
+    private fun cloneModelBoxWithNewIds(box: NoteBlock.ModelBox): NoteBlock.ModelBox = box.copy(
+        id = newNoteBlockId(),
+        blocks = box.blocks.map { child ->
+            when (child) {
+                is NoteBlock.Text -> child.copy(id = newNoteBlockId())
+                is NoteBlock.Checkbox -> child.copy(id = newNoteBlockId())
+                is NoteBlock.Image -> child.copy(id = newNoteBlockId())
+                is NoteBlock.Audio -> child.copy(id = newNoteBlockId())
+                is NoteBlock.ModelBox -> cloneModelBoxWithNewIds(child)
+            }
+        }
+    )
+
     fun replaceAllBlocks(blocks: List<NoteBlock>): ByteArray? {
         return mutate { tx ->
             val listObj = ensureListObject(tx, ObjectId.ROOT, NoteCrdtSchema.KEY_BLOCKS)
@@ -297,10 +325,6 @@ class NoteCrdtDocument private constructor(
         }
     }
 
-    /**
-     * Inserts a new block or updates an existing block with the same [NoteBlock.id].
-     * When updating an existing block of the same type, preserves its CRDT text object where possible.
-     */
     fun upsertBlock(
         block: NoteBlock,
         index: Int? = null,
@@ -322,9 +346,6 @@ class NoteCrdtDocument private constructor(
         }
     }
 
-    /**
-     * Deletes a block by [blockId] from either the root blocks list or any nested ModelBox.
-     */
     fun deleteBlock(blockId: String): ByteArray? {
         return mutate { tx ->
             val location = findBlockLocation(tx, blockId) ?: return@mutate false
@@ -333,10 +354,6 @@ class NoteCrdtDocument private constructor(
         }
     }
 
-    /**
-     * Reorders blocks within the root list or a specific [parentModelBoxId] to match [orderedBlockIds].
-     * Any existing blocks not listed in [orderedBlockIds] are appended in their previous relative order.
-     */
     fun reorderBlocks(
         orderedBlockIds: List<String>,
         parentModelBoxId: String? = null
@@ -380,9 +397,6 @@ class NoteCrdtDocument private constructor(
         }
     }
 
-    /**
-     * Creates a stable relative [Cursor] at [index] in the title CRDT text.
-     */
     fun makeTitleCursor(index: Int): Cursor? {
         val titleVal = doc.get(ObjectId.ROOT, NoteCrdtSchema.KEY_TITLE).orElse(null) as? AmValue.Text
             ?: return null
@@ -397,9 +411,6 @@ class NoteCrdtDocument private constructor(
         return doc.lookupCursorIndex(titleVal.id, cursor).toInt()
     }
 
-    /**
-     * Creates a stable relative [Cursor] at [index] in a block's CRDT text.
-     */
     fun makeBlockTextCursor(blockId: String, index: Int): Cursor? {
         val location = findBlockLocation(doc, blockId) ?: return null
         val textVal = doc.get(location.blockObj, NoteCrdtSchema.KEY_TEXT).orElse(null) as? AmValue.Text
@@ -416,27 +427,18 @@ class NoteCrdtDocument private constructor(
         return doc.lookupCursorIndex(textVal.id, cursor).toInt()
     }
 
-    /**
-     * Captures a relative selection snapshot on the title CRDT text before applying remote deltas.
-     */
     fun captureTitleSelection(start: Int, end: Int): CrdtSelectionSnapshot? {
         val titleVal = doc.get(ObjectId.ROOT, NoteCrdtSchema.KEY_TITLE).orElse(null) as? AmValue.Text
             ?: return null
         return captureSelectionOnTextObj(titleVal.id, start, end)
     }
 
-    /**
-     * Resolves a previously captured [CrdtSelectionSnapshot] on the title CRDT text after remote deltas.
-     */
     fun resolveTitleSelection(snapshot: CrdtSelectionSnapshot): Pair<Int, Int>? {
         val titleVal = doc.get(ObjectId.ROOT, NoteCrdtSchema.KEY_TITLE).orElse(null) as? AmValue.Text
             ?: return null
         return resolveSelectionOnTextObj(titleVal.id, snapshot)
     }
 
-    /**
-     * Captures a relative selection snapshot on [blockId]'s CRDT text before applying remote deltas.
-     */
     fun captureBlockSelection(blockId: String, start: Int, end: Int): CrdtSelectionSnapshot? {
         val location = findBlockLocation(doc, blockId) ?: return null
         val textVal = doc.get(location.blockObj, NoteCrdtSchema.KEY_TEXT).orElse(null) as? AmValue.Text
@@ -444,9 +446,6 @@ class NoteCrdtDocument private constructor(
         return captureSelectionOnTextObj(textVal.id, start, end)
     }
 
-    /**
-     * Resolves a previously captured [CrdtSelectionSnapshot] on [blockId]'s CRDT text after remote deltas.
-     */
     fun resolveBlockSelection(blockId: String, snapshot: CrdtSelectionSnapshot): Pair<Int, Int>? {
         val location = findBlockLocation(doc, blockId) ?: return null
         val textVal = doc.get(location.blockObj, NoteCrdtSchema.KEY_TEXT).orElse(null) as? AmValue.Text
@@ -454,10 +453,6 @@ class NoteCrdtDocument private constructor(
         return resolveSelectionOnTextObj(textVal.id, snapshot)
     }
 
-    /**
-     * Applies encoded incremental Automerge changes received from a peer or server,
-     * returning the updated [NoteCrdtProjection].
-     */
     fun applyRemoteDelta(delta: ByteArray): NoteCrdtProjection {
         if (delta.isNotEmpty()) {
             doc.applyEncodedChanges(delta)
@@ -465,9 +460,6 @@ class NoteCrdtDocument private constructor(
         return project()
     }
 
-    /**
-     * Merges another [NoteCrdtDocument] replica into this document and returns the updated projection.
-     */
     fun merge(other: NoteCrdtDocument): NoteCrdtProjection {
         doc.merge(other.doc)
         return project()
@@ -647,6 +639,7 @@ class NoteCrdtDocument private constructor(
                 } else {
                     tx.setNull(blockObj, NoteCrdtSchema.KEY_BACKGROUND_COLOR)
                 }
+                tx.set(blockObj, NoteCrdtSchema.KEY_PINNED, block.pinned)
             }
         }
     }

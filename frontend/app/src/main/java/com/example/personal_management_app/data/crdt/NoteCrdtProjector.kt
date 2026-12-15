@@ -16,8 +16,8 @@ import org.automerge.Read
 import org.automerge.Transaction
 
 /**
- * Shared Automerge schema constants for Note CRDT documents.
- * Both Android (Kotlin) and Spring Boot (Java) must agree on these exact keys.
+- Shared Automerge schema constants for Note CRDT documents.
+- Both Android (Kotlin) and Spring Boot (Java) must agree on these exact keys.
  */
 object NoteCrdtSchema {
     const val CURRENT_SCHEMA_VERSION = 1
@@ -45,6 +45,8 @@ object NoteCrdtSchema {
     const val KEY_URI = "uri"
     const val KEY_DURATION_MS = "durationMs"
     const val KEY_PANEL_TYPE = "panelType"
+    const val KEY_REACTIONS = "reactions"
+    const val KEY_PINNED = "pinned"
 
     // Block type discriminators (match @SerialName on NoteBlock subclasses)
     const val TYPE_TEXT = "Text"
@@ -68,7 +70,7 @@ object NoteCrdtSchema {
 }
 
 /**
- * Immutable UI/persistence projection read out of an Automerge Note document.
+- Immutable UI/persistence projection read out of an Automerge Note document.
  */
 data class NoteCrdtProjection(
     val title: String = "",
@@ -86,8 +88,8 @@ data class NoteCrdtProjection(
 }
 
 /**
- * Bidirectional projector between [NoteCrdtProjection] / [NoteContentDocument] and
- * an Automerge [Read] / [Transaction].
+- Bidirectional projector between [NoteCrdtProjection] / [NoteContentDocument] and
+- an Automerge [Read] / [Transaction].
  */
 object NoteCrdtProjector {
 
@@ -159,6 +161,11 @@ object NoteCrdtProjector {
                     tx.set(blockObj, NoteCrdtSchema.KEY_BACKGROUND_COLOR, block.backgroundColor)
                 } else {
                     tx.setNull(blockObj, NoteCrdtSchema.KEY_BACKGROUND_COLOR)
+                }
+                tx.set(blockObj, NoteCrdtSchema.KEY_PINNED, block.pinned)
+                val reactionsListObj = tx.set(blockObj, NoteCrdtSchema.KEY_REACTIONS, ObjectType.LIST)
+                block.reactions.forEachIndexed { idx, emoji ->
+                    tx.insert(reactionsListObj, idx.toLong(), emoji)
                 }
                 val nestedListObj = tx.set(blockObj, NoteCrdtSchema.KEY_BLOCKS, ObjectType.LIST)
                 block.blocks.forEachIndexed { idx, child ->
@@ -267,6 +274,8 @@ object NoteCrdtProjector {
                 val titleHeading = readHeading(read, blockObj)
                 val panelType = readPanelType(read, blockObj)
                 val backgroundColor = readNullableString(read, blockObj, NoteCrdtSchema.KEY_BACKGROUND_COLOR)
+                val pinned = readBoolean(read, blockObj, NoteCrdtSchema.KEY_PINNED) ?: false
+                val reactions = readStringList(read, blockObj, NoteCrdtSchema.KEY_REACTIONS)
                 val children = readBlocksList(read, blockObj, NoteCrdtSchema.KEY_BLOCKS)
                 NoteBlock.ModelBox(
                     id = id,
@@ -275,12 +284,20 @@ object NoteCrdtProjector {
                     titleSpans = titleSpans,
                     type = panelType,
                     backgroundColor = backgroundColor,
+                    reactions = reactions,
+                    pinned = pinned,
                     blocks = children
                 )
             }
 
             else -> null
         }
+    }
+
+    private fun readStringList(read: Read, parentObj: ObjectId, key: String): List<String> {
+        val listVal = read.get(parentObj, key).orElse(null) as? AmValue.List ?: return emptyList()
+        val items = read.listItems(listVal.id).orElse(null) ?: return emptyList()
+        return items.mapNotNull { (it as? AmValue.Str)?.value }
     }
 
     private fun readBlocksList(read: Read, parentObj: ObjectId, key: String): List<NoteBlock> {

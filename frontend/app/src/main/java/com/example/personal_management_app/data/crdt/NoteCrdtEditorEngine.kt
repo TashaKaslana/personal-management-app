@@ -12,10 +12,6 @@ import org.automerge.ChangeHash
 import java.io.Closeable
 import java.util.Base64
 
-/**
- * Instructs a [com.example.personal_management_app.ui.components.note.NoteStyledField] to restore
- * a CRDT-resolved caret/selection range after a remote delta is applied.
- */
 data class NoteCaretOverride(
     val target: NoteStyleTarget,
     val blockId: String,
@@ -24,33 +20,16 @@ data class NoteCaretOverride(
     val revision: Long
 )
 
-/**
- * Output of applying one or more remote CRDT deltas, containing the updated UI projection
- * and an optional relative-cursor caret override for the currently focused field.
- */
 data class CrdtRemoteApplyResult(
     val projection: NoteCrdtProjection,
     val caretOverride: NoteCaretOverride?
 )
 
-/**
- * Output of applying a local editor mutation against the Automerge document.
- */
 data class CrdtLocalMutationResult(
     val delta: ByteArray?,
     val projection: NoteCrdtProjection
 )
 
-/**
- * Stateful CRDT editor controller used by [com.example.personal_management_app.viewmodel.NoteEditViewModel].
- *
- * Responsibilities:
- * - Owns the active [NoteCrdtDocument] replica.
- * - Buffers incoming remote deltas while the Android IME has an active composition
- *   (protecting Vietnamese Telex/VNI diacritics from being overwritten mid-word).
- * - Captures Automerge relative [org.automerge.Cursor] anchors before applying remote deltas
- *   and resolves the shifted caret/selection range afterward so the user's cursor never jumps.
- */
 class NoteCrdtEditorEngine(
     private var doc: NoteCrdtDocument
 ) : Closeable {
@@ -77,10 +56,6 @@ class NoteCrdtEditorEngine(
     fun encodeChangesSince(heads: Array<ChangeHash>): ByteArray =
         doc.encodeChangesSince(heads)
 
-    /**
-     * Computes the binary changes a peer with [peerHeadsBase64] is missing from this replica.
-     * Returns `null` when both replicas already share identical heads.
-     */
     fun encodeDeltaForPeerHeads(peerHeadsBase64: List<String>): ByteArray? {
         val localHeads = doc.getHeads()
         val localHeadsB64 = localHeads.map { Base64.getEncoder().encodeToString(it.bytes) }
@@ -104,10 +79,6 @@ class NoteCrdtEditorEngine(
 
     private class DecodedChangeHash(bytes: ByteArray) : ChangeHash(bytes)
 
-    /**
-     * Replaces the underlying CRDT document (e.g., when Room emits a refreshed server state
-     * while the editor has no local dirty edits).
-     */
     fun resetDocument(nextDoc: NoteCrdtDocument) {
         val old = doc
         doc = nextDoc
@@ -115,11 +86,6 @@ class NoteCrdtEditorEngine(
         old.close()
     }
 
-    /**
-     * Updates IME composition state. When composition transitions from `true` to `false`
-     * (e.g., Vietnamese Telex word committed or field unfocused), any buffered remote deltas
-     * are flushed immediately while preserving the caret via Automerge relative cursors.
-     */
     fun setComposing(
         composing: Boolean,
         currentCaret: NoteCaret
@@ -132,12 +98,6 @@ class NoteCrdtEditorEngine(
         return null
     }
 
-    /**
-     * Receives a remote CRDT binary delta.
-     * - If the focused field currently has an active IME composition, the delta is buffered
-     *   and `null` is returned so Compose does not clobber the composing text.
-     * - Otherwise, the delta is applied immediately with relative cursor preservation.
-     */
     fun receiveRemoteDelta(
         delta: ByteArray,
         currentCaret: NoteCaret
@@ -150,9 +110,6 @@ class NoteCrdtEditorEngine(
         return applyDeltasWithCaretPreservation(listOf(delta), currentCaret)
     }
 
-    /**
-     * Explicitly flushes all buffered remote deltas (e.g., on idle boundary or save).
-     */
     fun flushPendingRemoteDeltas(currentCaret: NoteCaret): CrdtRemoteApplyResult? {
         if (pendingRemoteDeltas.isEmpty()) return null
         val batch = ArrayList<ByteArray>(pendingRemoteDeltas.size)
@@ -246,6 +203,26 @@ class NoteCrdtEditorEngine(
     fun updatePanelBackground(blockId: String, backgroundColor: String?): CrdtLocalMutationResult {
         val delta = doc.updatePanelBackground(blockId, backgroundColor)
         return CrdtLocalMutationResult(delta, doc.project())
+    }
+
+    fun togglePanelReaction(blockId: String, emoji: String): CrdtLocalMutationResult {
+        val delta = doc.togglePanelReaction(blockId, emoji)
+        return CrdtLocalMutationResult(delta, doc.project())
+    }
+
+    fun togglePanelPin(blockId: String): CrdtLocalMutationResult {
+        val delta = doc.togglePanelPin(blockId)
+        return CrdtLocalMutationResult(delta, doc.project())
+    }
+
+    fun duplicatePanel(blockId: String): CrdtLocalMutationResult {
+        val delta = doc.duplicatePanel(blockId)
+        return CrdtLocalMutationResult(delta, doc.project())
+    }
+
+    fun movePanel(blockId: String, delta: Int): CrdtLocalMutationResult {
+        val changeDelta = doc.movePanel(blockId, delta)
+        return CrdtLocalMutationResult(changeDelta, doc.project())
     }
 
     fun upsertBlock(
