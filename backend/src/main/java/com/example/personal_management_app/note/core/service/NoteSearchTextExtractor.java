@@ -96,6 +96,7 @@ public class NoteSearchTextExtractor {
             case "Checkbox" -> appendNonBlank(joiner, stringValue(block, "label"));
             case "Audio" -> appendNonBlank(joiner, stringValue(block, "title"));
             case "ModelBox" -> {
+                appendNonBlank(joiner, stringValue(block, "name"));
                 appendNonBlank(joiner, stringValue(block, "title"));
                 JsonNode nested = block.get("blocks");
                 if (nested != null && nested.isArray()) {

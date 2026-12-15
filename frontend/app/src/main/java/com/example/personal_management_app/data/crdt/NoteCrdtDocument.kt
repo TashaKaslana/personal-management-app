@@ -1,6 +1,7 @@
 package com.example.personal_management_app.data.crdt
 
 import com.example.personal_management_app.dtos.NoteTextStyle
+import com.example.personal_management_app.ui.components.note.DEFAULT_PANEL_NAME
 import com.example.personal_management_app.ui.components.note.NoteBlock
 import com.example.personal_management_app.ui.components.note.NoteContentDocument
 import com.example.personal_management_app.ui.components.note.NoteHeading
@@ -229,6 +230,42 @@ class NoteCrdtDocument private constructor(
             } else {
                 tx.setNull(location.blockObj, NoteCrdtSchema.KEY_BACKGROUND_COLOR)
             }
+            true
+        }
+    }
+
+    fun updatePanelName(blockId: String, name: String): ByteArray? {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return null
+        return mutate { tx ->
+            val location = findBlockLocation(tx, blockId) ?: return@mutate false
+            val current = NoteCrdtProjector.readString(tx, location.blockObj, NoteCrdtSchema.KEY_PANEL_NAME)
+            if (current == trimmed) return@mutate false
+            tx.set(location.blockObj, NoteCrdtSchema.KEY_PANEL_NAME, trimmed)
+            true
+        }
+    }
+
+    fun updatePanelPinned(blockId: String, pinned: Boolean): ByteArray? {
+        return mutate { tx ->
+            val location = findBlockLocation(tx, blockId) ?: return@mutate false
+            tx.set(location.blockObj, NoteCrdtSchema.KEY_PINNED, pinned)
+            true
+        }
+    }
+
+    fun updatePanelShowBorder(blockId: String, showBorder: Boolean): ByteArray? {
+        return mutate { tx ->
+            val location = findBlockLocation(tx, blockId) ?: return@mutate false
+            tx.set(location.blockObj, NoteCrdtSchema.KEY_SHOW_BORDER, showBorder)
+            true
+        }
+    }
+
+    fun updatePanelShowProgress(blockId: String, showProgress: Boolean): ByteArray? {
+        return mutate { tx ->
+            val location = findBlockLocation(tx, blockId) ?: return@mutate false
+            tx.set(location.blockObj, NoteCrdtSchema.KEY_SHOW_PROGRESS, showProgress)
             true
         }
     }
@@ -635,6 +672,7 @@ class NoteCrdtDocument private constructor(
             }
 
             is NoteBlock.ModelBox -> {
+                tx.set(blockObj, NoteCrdtSchema.KEY_PANEL_NAME, block.name.ifBlank { DEFAULT_PANEL_NAME })
                 val textObj = ensureTextObject(tx, blockObj, NoteCrdtSchema.KEY_TEXT)
                 val currentText = tx.text(textObj).orElse("")
                 computeTextDiff(currentText, block.title)?.let { diff ->
@@ -647,6 +685,9 @@ class NoteCrdtDocument private constructor(
                 } else {
                     tx.setNull(blockObj, NoteCrdtSchema.KEY_BACKGROUND_COLOR)
                 }
+                tx.set(blockObj, NoteCrdtSchema.KEY_SHOW_BORDER, block.showBorder)
+                tx.set(blockObj, NoteCrdtSchema.KEY_PINNED, block.pinned)
+                tx.set(blockObj, NoteCrdtSchema.KEY_SHOW_PROGRESS, block.showProgress)
             }
         }
     }

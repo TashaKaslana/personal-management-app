@@ -1,11 +1,15 @@
 package com.example.personal_management_app.ui.components.note
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -15,6 +19,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,6 +30,8 @@ import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -50,8 +58,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
 import com.example.personal_management_app.data.crdt.NoteCaretOverride
+import com.example.personal_management_app.data.entities.PanelUserMetaEntity
 import com.example.personal_management_app.data.media.AudioPlaybackState
 import com.example.personal_management_app.data.realtime.CollaboratorPresence
+import com.example.personal_management_app.ui.components.reminder.label
+import com.example.personal_management_app.ui.components.tag.TagChip
 import com.example.personal_management_app.utils.toComposeColor
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -116,15 +127,107 @@ sealed class NoteBlock {
     @SerialName("ModelBox")
     data class ModelBox(
         override val id: String,
+        val name: String = DEFAULT_PANEL_NAME,
         val title: String = "",
         val titleHeading: NoteHeading = NoteHeading.Normal,
         val titleSpans: List<NoteTextSpan> = emptyList(),
         @SerialName("panelType")
         val type: NotePanelType = NotePanelType.Inherit,
         val backgroundColor: String? = null,
+        val showBorder: Boolean = true,
+        val pinned: Boolean = false,
+        val showProgress: Boolean = false,
         val blocks: List<NoteBlock> = emptyList()
     ) : NoteBlock()
 }
+
+const val DEFAULT_PANEL_NAME = "Panel"
+
+/** Recursively counts `(checkedCount, totalCount)` of all [NoteBlock.Checkbox] descendants. */
+fun NoteBlock.ModelBox.checkboxProgress(): Pair<Int, Int> {
+    var checked = 0
+    var total = 0
+    fun walk(list: List<NoteBlock>) {
+        for (b in list) {
+            when (b) {
+                is NoteBlock.Checkbox -> {
+                    total++
+                    if (b.checked) checked++
+                }
+                is NoteBlock.ModelBox -> walk(b.blocks)
+                else -> Unit
+            }
+        }
+    }
+    walk(blocks)
+    return checked to total
+}
+
+/** Deep-clones a block tree with fresh block IDs (used when duplicating a panel). */
+fun NoteBlock.deepCopyWithNewIds(): NoteBlock = when (this) {
+    is NoteBlock.Text -> copy(id = newNoteBlockId())
+    is NoteBlock.Checkbox -> copy(id = newNoteBlockId())
+    is NoteBlock.Image -> copy(id = newNoteBlockId())
+    is NoteBlock.Audio -> copy(id = newNoteBlockId())
+    is NoteBlock.ModelBox -> copy(
+        id = newNoteBlockId(),
+        pinned = false,
+        blocks = blocks.map { it.deepCopyWithNewIds() }
+    )
+}
+
+/** Deep-clones this panel with fresh IDs, cleared pin state, and a "(Bản sao)" suffix. */
+fun NoteBlock.ModelBox.deepCopyForDuplicate(): NoteBlock.ModelBox {
+    val baseName = name.ifBlank { DEFAULT_PANEL_NAME }
+    return copy(
+        id = newNoteBlockId(),
+        name = "$baseName (Bản sao)",
+        pinned = false,
+        blocks = blocks.map { it.deepCopyWithNewIds() }
+    )
+}
+
+/** Extracts plain text for this panel and its nested blocks (for clipboard copy or alarm body). */
+fun NoteBlock.ModelBox.extractPlainText(): String {
+    val lines = mutableListOf<String>()
+    if (name.isNotBlank()) lines.add(name.trim())
+    if (title.isNotBlank()) lines.add(title.trim())
+    fun walk(list: List<NoteBlock>) {
+        for (b in list) {
+            when (b) {
+                is NoteBlock.Text -> if (b.text.isNotBlank()) lines.add(b.text.trim())
+                is NoteBlock.Checkbox -> {
+                    val mark = if (b.checked) "☑" else "☐"
+                    if (b.label.isNotBlank()) lines.add("$mark ${b.label.trim()}")
+                }
+                is NoteBlock.Image -> lines.add("[Hình ảnh]")
+                is NoteBlock.Audio -> lines.add(b.title.ifBlank { "[Âm thanh]" })
+                is NoteBlock.ModelBox -> {
+                    if (b.name.isNotBlank()) lines.add(b.name.trim())
+                    if (b.title.isNotBlank()) lines.add(b.title.trim())
+                    walk(b.blocks)
+                }
+            }
+        }
+    }
+    walk(blocks)
+    return lines.joinToString("\n").trim()
+}
+
+/** Finds the parent [NoteBlock.ModelBox.id] of [targetBlockId], or null if it is a root block. */
+fun List<NoteBlock>.findParentPanelId(targetBlockId: String): String? {
+    for (b in this) {
+        if (b is NoteBlock.ModelBox) {
+            if (b.blocks.any { it.id == targetBlockId }) return b.id
+            val nested = b.blocks.findParentPanelId(targetBlockId)
+            if (nested != null) return nested
+        }
+    }
+    return null
+}
+
+fun List<NoteBlock>.extractPinnedPanels(): List<NoteBlock.ModelBox> =
+    flattenBlocks().filterIsInstance<NoteBlock.ModelBox>().filter { it.pinned }
 
 /** Blocks of a panel, depth first, so the panel itself is followed by its own children. */
 fun NoteBlock.flattenBlocks(): List<NoteBlock> = when (this) {
@@ -376,6 +479,13 @@ fun NoteRenderer(
     modifier: Modifier = Modifier,
     pendingPanelFocusId: String? = null,
     focusedPanelId: String? = null,
+    activePanelId: String? = null,
+    pendingScrollToPanelId: String? = null,
+    onPendingScrollConsumed: () -> Unit = {},
+    panelUserMetaByPanelId: Map<String, PanelUserMetaEntity> = emptyMap(),
+    tagColors: Map<String, String> = emptyMap(),
+    canEditPersonalPanelMeta: Boolean = false,
+    panelCallbacks: NotePanelActionCallbacks = NotePanelActionCallbacks(),
     onPanelFocusConsumed: () -> Unit = {},
     readOnly: Boolean = false,
     caretOverride: NoteCaretOverride? = null,
@@ -484,8 +594,15 @@ fun NoteRenderer(
                         textStyle = textStyle,
                         parentBackground = parentBackground,
                         focused = !readOnly && focusedPanelId == block.id,
+                        active = activePanelId == block.id,
                         autoFocusTitle = !readOnly && pendingPanelFocusId == block.id,
+                        scrollIntoView = pendingScrollToPanelId == block.id,
+                        onScrollIntoViewConsumed = onPendingScrollConsumed,
                         onTitleFocusConsumed = onPanelFocusConsumed,
+                        userMeta = panelUserMetaByPanelId[block.id],
+                        tagColors = tagColors,
+                        canEditPersonal = canEditPersonalPanelMeta,
+                        callbacks = panelCallbacks,
                         readOnly = readOnly,
                         titleSelectionOverride = panelTitleOverride,
                         titleSelectionOverrideRevision = caretOverride?.revision ?: 0L,
@@ -506,6 +623,13 @@ fun NoteRenderer(
                             onModelTitleChange = onModelTitleChange,
                             pendingPanelFocusId = pendingPanelFocusId,
                             focusedPanelId = focusedPanelId,
+                            activePanelId = activePanelId,
+                            pendingScrollToPanelId = pendingScrollToPanelId,
+                            onPendingScrollConsumed = onPendingScrollConsumed,
+                            panelUserMetaByPanelId = panelUserMetaByPanelId,
+                            tagColors = tagColors,
+                            canEditPersonalPanelMeta = canEditPersonalPanelMeta,
+                            panelCallbacks = panelCallbacks,
                             onPanelFocusConsumed = onPanelFocusConsumed,
                             readOnly = readOnly,
                             caretOverride = caretOverride,
@@ -522,14 +646,22 @@ fun NoteRenderer(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NotePanel(
     block: NoteBlock.ModelBox,
     textStyle: TextStyle,
     parentBackground: String,
     focused: Boolean,
+    active: Boolean,
     autoFocusTitle: Boolean,
+    scrollIntoView: Boolean,
+    onScrollIntoViewConsumed: () -> Unit,
     onTitleFocusConsumed: () -> Unit,
+    userMeta: PanelUserMetaEntity?,
+    tagColors: Map<String, String>,
+    canEditPersonal: Boolean,
+    callbacks: NotePanelActionCallbacks,
     onTitleEdit: (String, Int, Int) -> Unit,
     readOnly: Boolean = false,
     titleSelectionOverride: TextRange? = null,
@@ -538,19 +670,22 @@ private fun NotePanel(
     titleRemoteCursors: List<RemoteCursor> = emptyList(),
     content: @Composable (TextStyle) -> Unit
 ) {
-    val decorated = block.type != NotePanelType.Inherit
     val accentColor = when (block.type) {
         NotePanelType.Callout -> MaterialTheme.colorScheme.primary
         NotePanelType.Quote -> Color(0xFF9E9E9E)
         else -> null
     }
+    val innerColor = noteContentColor(block.effectiveBackground(parentBackground))
     val panelStyle = textStyle.copy(
-        color = noteContentColor(
-            block.effectiveBackground(parentBackground)
-        ),
+        color = innerColor,
         fontStyle = if (block.type == NotePanelType.Quote) FontStyle.Italic else textStyle.fontStyle
     )
     val focusRequester = remember(block.id) { FocusRequester() }
+    val bringIntoViewRequester = remember(block.id) { BringIntoViewRequester() }
+    val clickInteraction = remember(block.id) { MutableInteractionSource() }
+    val isHighlighted = active || focused
+    val canEditShared = !readOnly
+    val showFloatingBar = active && (canEditShared || canEditPersonal)
 
     LaunchedEffect(autoFocusTitle) {
         if (autoFocusTitle) {
@@ -559,55 +694,161 @@ private fun NotePanel(
         }
     }
 
-    NoteThemedSurface(
-        background = block.effectiveBackground(parentBackground),
-        shape = RoundedCornerShape(if (decorated) 12.dp else 4.dp),
-        transparent = block.isTransparent,
-        border = when {
-            focused -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-            block.isTransparent -> null
-            else -> BorderStroke(1.dp, Color.Gray.copy(alpha = 0.25f))
-        },
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (accentColor != null) Modifier.height(IntrinsicSize.Min) else Modifier
-                )
-        ) {
-            if (accentColor != null) {
-                Box(
-                    modifier = Modifier
-                        .width(4.dp)
-                        .fillMaxHeight()
-                        .background(accentColor)
-                )
-            }
-            Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(if (decorated) 10.dp else 0.dp)
+    LaunchedEffect(scrollIntoView) {
+        if (scrollIntoView) {
+            bringIntoViewRequester.bringIntoView()
+            onScrollIntoViewConsumed()
+        }
+    }
+
+    val borderStroke = when {
+        isHighlighted -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.8f))
+        block.showBorder -> BorderStroke(0.75.dp, innerColor.copy(alpha = 0.2f))
+        else -> null
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp)
+            .bringIntoViewRequester(bringIntoViewRequester)
+            .clickable(
+                interactionSource = clickInteraction,
+                indication = null
             ) {
-                NoteStyledField(
-                    text = block.title,
-                    spans = block.titleSpans,
-                    style = panelStyle.copy(fontWeight = FontWeight.Medium)
-                        .withHeading(block.titleHeading),
-                    onEdit = onTitleEdit,
-                    fieldKey = block.id + ":title",
-                    focusRequester = focusRequester,
-                    readOnly = readOnly,
-                    selectionOverride = titleSelectionOverride,
-                    selectionOverrideRevision = titleSelectionOverrideRevision,
-                    onCompositionChanged = onTitleCompositionChanged,
-                    remoteCursors = titleRemoteCursors,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                content(panelStyle)
+                callbacks.onSelectPanel(block.id)
             }
+    ) {
+        NoteThemedSurface(
+            background = block.effectiveBackground(parentBackground),
+            shape = RoundedCornerShape(10.dp),
+            transparent = block.isTransparent,
+            border = borderStroke,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (accentColor != null) Modifier.height(IntrinsicSize.Min) else Modifier
+                    )
+            ) {
+                if (accentColor != null) {
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .fillMaxHeight()
+                            .background(accentColor)
+                    )
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    // Top-left panel name header + pin indicator + optional checkbox progress %
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = block.name.ifBlank { DEFAULT_PANEL_NAME },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = innerColor.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (block.pinned) {
+                            Icon(
+                                imageVector = Icons.Filled.PushPin,
+                                contentDescription = "Đã ghim",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                        if (block.showProgress) {
+                            val (checkedCount, totalCount) = remember(block.blocks) {
+                                block.checkboxProgress()
+                            }
+                            PanelCheckboxProgressBadge(
+                                checked = checkedCount,
+                                total = totalCount,
+                                contentColor = innerColor
+                            )
+                        }
+                    }
+
+                    // Personal panel reminder chip (user-scoped)
+                    userMeta?.reminder?.let { panelReminder ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.clickable(enabled = canEditPersonal) {
+                                callbacks.onRequestReminder(block)
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AccessTime,
+                                contentDescription = null,
+                                tint = innerColor.copy(alpha = 0.75f),
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = panelReminder.label(),
+                                fontSize = 11.sp,
+                                color = innerColor.copy(alpha = 0.78f)
+                            )
+                        }
+                    }
+
+                    // Personal panel tags (user-scoped)
+                    val panelTags = userMeta?.tags.orEmpty()
+                    if (panelTags.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            maxLines = 2
+                        ) {
+                            panelTags.forEach { tagName ->
+                                TagChip(
+                                    name = tagName,
+                                    color = tagColors[tagName]
+                                )
+                            }
+                        }
+                    }
+
+                    NoteStyledField(
+                        text = block.title,
+                        spans = block.titleSpans,
+                        style = panelStyle.copy(fontWeight = FontWeight.Medium)
+                            .withHeading(block.titleHeading),
+                        onEdit = onTitleEdit,
+                        fieldKey = block.id + ":title",
+                        focusRequester = focusRequester,
+                        readOnly = readOnly,
+                        selectionOverride = titleSelectionOverride,
+                        selectionOverrideRevision = titleSelectionOverrideRevision,
+                        onCompositionChanged = onTitleCompositionChanged,
+                        remoteCursors = titleRemoteCursors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    content(panelStyle)
+                }
+            }
+        }
+
+        if (showFloatingBar) {
+            NotePanelFloatingActionBar(
+                panel = block,
+                hasReminder = userMeta?.reminder != null,
+                canEditShared = canEditShared,
+                canEditPersonal = canEditPersonal,
+                callbacks = callbacks
+            )
         }
     }
 }
@@ -805,6 +1046,7 @@ fun getNotePlainText(content: String): String {
                     texts.add(block.title.ifBlank { "[Âm thanh]" })
                 }
                 is NoteBlock.ModelBox -> {
+                    if (block.name.isNotBlank() && block.name != DEFAULT_PANEL_NAME) texts.add(block.name.trim())
                     if (block.title.isNotBlank()) texts.add(block.title.trim())
                     extract(block.blocks)
                 }
