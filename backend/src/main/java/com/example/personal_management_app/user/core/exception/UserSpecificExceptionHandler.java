@@ -53,6 +53,12 @@ public class UserSpecificExceptionHandler {
         return RestApiResponse.unauthorized(HttpRequestUtils.getRequestPath(request), ex.getMessage());
     }
 
+    @ExceptionHandler(UserAccessDeniedException.class)
+    public ResponseEntity<RestApiResponse<Void>> handleUserAccessDeniedException(UserAccessDeniedException ex,
+                                                                                 WebRequest request) {
+        return RestApiResponse.forbidden(HttpRequestUtils.getRequestPath(request), ex.getMessage());
+    }
+
     @ExceptionHandler(IncorrectPasswordException.class)
     public ResponseEntity<RestApiResponse<Void>> handleIncorrectPasswordException(IncorrectPasswordException ex,
                                                                                 WebRequest request) {
