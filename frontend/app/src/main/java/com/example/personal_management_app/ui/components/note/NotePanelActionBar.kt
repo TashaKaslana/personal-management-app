@@ -51,16 +51,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.example.personal_management_app.data.entities.TagEntity
 import com.example.personal_management_app.utils.toComposeColor
-import kotlin.math.roundToInt
 
 /**
  * Grouped callbacks for panel-level actions wired from [NoteEditScreen] -> [NoteRenderer] -> [NotePanel].
@@ -79,8 +75,9 @@ data class NotePanelActionCallbacks(
 )
 
 /**
- * Discord-style floating action bar anchored to the top-right edge of an active [NotePanel].
- * Uses a non-focusable [Popup] so it consumes zero layout space and never steals IME focus.
+ * Discord-style floating action bar overlaid at the top-right corner of an active [NotePanel].
+ * Rendered directly inside the panel's container (not a separate Window Popup) so it takes zero
+ * layout space and clips cleanly with the note's vertical scroll viewport.
  */
 @Composable
 fun NotePanelFloatingActionBar(
@@ -88,25 +85,19 @@ fun NotePanelFloatingActionBar(
     hasReminder: Boolean,
     canEditShared: Boolean,
     canEditPersonal: Boolean,
-    callbacks: NotePanelActionCallbacks
+    callbacks: NotePanelActionCallbacks,
+    modifier: Modifier = Modifier
 ) {
     var menuExpanded by remember(panel.id) { mutableStateOf(false) }
-    val density = LocalDensity.current
-    val offsetX = with(density) { (-6).dp.toPx().roundToInt() }
-    val offsetY = with(density) { (-18).dp.toPx().roundToInt() }
 
-    Popup(
-        alignment = Alignment.TopEnd,
-        offset = IntOffset(offsetX, offsetY),
-        properties = PopupProperties(focusable = false)
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 4.dp,
+        tonalElevation = 4.dp,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shadowElevation = 4.dp,
-            tonalElevation = 4.dp,
-            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -115,19 +106,19 @@ fun NotePanelFloatingActionBar(
                 if (canEditShared) {
                     IconButton(
                         onClick = { callbacks.onRequestRename(panel) },
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(26.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Edit,
                             contentDescription = "Đổi tên bảng",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
 
                     IconButton(
                         onClick = { callbacks.onTogglePin(panel.id) },
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(26.dp)
                     ) {
                         Icon(
                             imageVector = if (panel.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
@@ -137,7 +128,7 @@ fun NotePanelFloatingActionBar(
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }
@@ -145,7 +136,7 @@ fun NotePanelFloatingActionBar(
                 if (canEditPersonal) {
                     IconButton(
                         onClick = { callbacks.onRequestReminder(panel) },
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(26.dp)
                     ) {
                         Icon(
                             imageVector = if (hasReminder) {
@@ -159,7 +150,7 @@ fun NotePanelFloatingActionBar(
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }
@@ -167,13 +158,13 @@ fun NotePanelFloatingActionBar(
                 Box {
                     IconButton(
                         onClick = { menuExpanded = true },
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(26.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.MoreHoriz,
                             contentDescription = "Tùy chọn bảng",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
 
@@ -314,7 +305,6 @@ fun NotePanelFloatingActionBar(
                 }
             }
         }
-    }
 }
 
 /**

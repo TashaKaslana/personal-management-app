@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil3.compose.SubcomposeAsyncImage
 import com.example.personal_management_app.data.crdt.NoteCaretOverride
 import com.example.personal_management_app.data.entities.PanelUserMetaEntity
@@ -724,7 +725,9 @@ private fun NotePanel(
             shape = RoundedCornerShape(10.dp),
             transparent = block.isTransparent,
             border = borderStroke,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -847,7 +850,11 @@ private fun NotePanel(
                 hasReminder = userMeta?.reminder != null,
                 canEditShared = canEditShared,
                 canEditPersonal = canEditPersonal,
-                callbacks = callbacks
+                callbacks = callbacks,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 10.dp)
+                    .zIndex(10f)
             )
         }
     }
