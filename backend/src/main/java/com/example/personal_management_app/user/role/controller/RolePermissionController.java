@@ -6,6 +6,7 @@ import com.example.personal_management_app.user.permission.infrastructure.persis
 import com.example.personal_management_app.user.role.infrastructure.persistence.entities.Role;
 import com.example.personal_management_app.user.role.service.RolePermissionService;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -14,6 +15,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/role-permissions")
 @RequiredArgsConstructor
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 public class RolePermissionController {
 
     private final RolePermissionService rolePermissionService;

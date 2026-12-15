@@ -79,8 +79,7 @@ public class FeedbackService {
     @Transactional(readOnly = true)
     public List<FeedbackDto> getFeedbacksByUserId(UUID userId) {
         UUID currentUserId = requireCurrentUserId();
-        // TODO(auth): Allow ADMIN/OWNER to query any user's feedback once role authorities are wired in BearerIdentityFilter.
-        if (!currentUserId.equals(userId)) {
+        if (!currentUserId.equals(userId) && !isStaff()) {
             throw new FeedbackAccessDeniedException("You can only view your own feedbacks");
         }
         return feedbackMapper.toDtoList(feedbackRepository.findByUserIdOrderByCreatedAtDesc(userId));
@@ -92,21 +91,18 @@ public class FeedbackService {
         Feedback feedback = feedbackRepository.findById(id)
                 .orElseThrow(() -> new FeedbackNotFoundException(id));
 
-        // TODO(auth): Allow ADMIN/OWNER to inspect any feedback once role authorities are wired in BearerIdentityFilter.
-        if (!feedback.getUserId().equals(currentUserId)) {
+        if (!feedback.getUserId().equals(currentUserId) && !isStaff()) {
             throw new FeedbackAccessDeniedException("You do not have permission to view this feedback");
         }
         return feedbackMapper.toDto(feedback);
     }
 
-    // TODO(auth): Restrict to ROLE_ADMIN / ROLE_OWNER once role authorities are wired in BearerIdentityFilter & SecurityConfig.
     @Transactional(readOnly = true)
     public Page<FeedbackDto> getAllFeedbacks(FeedbackStatus status, FeedbackType feedbackType, Pageable pageable) {
         return feedbackRepository.findAllFiltered(status, feedbackType, pageable)
                 .map(feedbackMapper::toDto);
     }
 
-    // TODO(auth): Restrict to ROLE_ADMIN / ROLE_OWNER once role authorities are wired in BearerIdentityFilter & SecurityConfig.
     @Transactional
     public FeedbackDto updateFeedbackStatus(UUID id, UpdateFeedbackStatusRequest request) {
         Feedback feedback = feedbackRepository.findById(id)
@@ -123,7 +119,6 @@ public class FeedbackService {
         return feedbackMapper.toDto(saved);
     }
 
-    // TODO(auth): Restrict to ROLE_ADMIN / ROLE_OWNER once role authorities are wired in BearerIdentityFilter & SecurityConfig.
     @Transactional
     public void deleteFeedback(UUID id) {
         if (!feedbackRepository.existsById(id)) {
@@ -133,7 +128,6 @@ public class FeedbackService {
         log.info("Feedback deleted: id={}", id);
     }
 
-    // TODO(auth): Restrict to ROLE_ADMIN / ROLE_OWNER once role authorities are wired in BearerIdentityFilter & SecurityConfig.
     @Transactional(readOnly = true)
     public FeedbackStatsDto getStatistics() {
         OffsetDateTime now = OffsetDateTime.now();
@@ -170,5 +164,9 @@ public class FeedbackService {
     private UUID requireCurrentUserId() {
         return currentUserProvider.getCurrentUserId()
                 .orElseThrow(() -> new FeedbackAccessDeniedException("Authenticated user is required"));
+    }
+
+    private boolean isStaff() {
+        return currentUserProvider.hasAnyRole("SUPER_ADMIN", "ADMIN", "MODERATION");
     }
 }
