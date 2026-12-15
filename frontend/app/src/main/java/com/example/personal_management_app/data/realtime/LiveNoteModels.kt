@@ -18,7 +18,10 @@ data class CollaboratorPresence(
     val role: String,
     val avatarUrl: String? = null,
     val focusedBlockId: String? = null,
-    val isTyping: Boolean = false
+    val isTyping: Boolean = false,
+    val focusTarget: String? = null,
+    val selectionStart: Int? = null,
+    val selectionEnd: Int? = null
 )
 
 @Serializable

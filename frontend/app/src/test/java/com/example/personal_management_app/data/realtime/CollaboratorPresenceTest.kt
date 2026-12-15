@@ -44,5 +44,27 @@ class CollaboratorPresenceTest {
         assertEquals("user-2", decoded.userId)
         assertEquals("Bob", decoded.displayName)
         assertNull(decoded.avatarUrl)
+        assertNull(decoded.focusTarget)
+        assertNull(decoded.selectionStart)
+        assertNull(decoded.selectionEnd)
+    }
+
+    @Test
+    fun collaboratorPresenceRoundTripsLiveCursorFields() {
+        val original = CollaboratorPresence(
+            userId = "user-3",
+            displayName = "Carol",
+            role = "EDITOR",
+            focusedBlockId = "block-42",
+            isTyping = true,
+            focusTarget = "Text",
+            selectionStart = 4,
+            selectionEnd = 12
+        )
+
+        val encoded = json.encodeToString(original)
+        val decoded = json.decodeFromString<CollaboratorPresence>(encoded)
+
+        assertEquals(original, decoded)
     }
 }
