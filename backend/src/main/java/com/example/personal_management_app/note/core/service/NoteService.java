@@ -25,6 +25,7 @@ import com.example.personal_management_app.note.tag.infrastructure.persistence.e
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -126,6 +127,58 @@ public class NoteService {
      */
     public List<NoteDto> findAllActive() {
         return toDtoListWithTags(noteRepository.findAllActive(getActorOrThrow()));
+    }
+
+    /** Returns every note for the separately protected administration API. */
+    public List<NoteDto> findAllForAdmin() {
+        return toDtoListWithTags(noteRepository.findAll(Sort.by(Sort.Direction.DESC, "updatedAt")));
+    }
+
+    @Transactional
+    public NoteDto setPinnedForAdmin(UUID id, boolean pinned, Long expectedVersion) {
+        Note note = getNoteEntity(id);
+        verifyVersionIfPresent(note, expectedVersion);
+        note.setPinned(pinned);
+        Note saved = noteRepository.saveAndFlush(note);
+        publishCommitted(saved);
+        return toDtoWithTags(saved);
+    }
+
+    @Transactional
+    public NoteDto setArchivedForAdmin(UUID id, boolean archived, Long expectedVersion) {
+        Note note = getNoteEntity(id);
+        verifyVersionIfPresent(note, expectedVersion);
+        note.setArchivedAt(archived ? OffsetDateTime.now() : null);
+        Note saved = noteRepository.saveAndFlush(note);
+        publishCommitted(saved);
+        return toDtoWithTags(saved);
+    }
+
+    @Transactional
+    public NoteDto deleteNoteForAdmin(UUID id) {
+        Note note = getNoteEntity(id);
+        note.setDeletedAt(OffsetDateTime.now());
+        note.setPinned(false);
+        note.setArchivedAt(null);
+        Note saved = noteRepository.saveAndFlush(note);
+        publishCommitted(saved);
+        return toDtoWithTags(saved);
+    }
+
+    @Transactional
+    public NoteDto restoreNoteForAdmin(UUID id) {
+        Note note = getNoteEntity(id);
+        note.setDeletedAt(null);
+        Note saved = noteRepository.saveAndFlush(note);
+        publishCommitted(saved);
+        return toDtoWithTags(saved);
+    }
+
+    @Transactional
+    public void deleteNotePermanentlyForAdmin(UUID id) {
+        Note note = getNoteEntity(id);
+        noteTagService.removeAllTagsFromNote(id);
+        noteRepository.delete(note);
     }
 
     /**
