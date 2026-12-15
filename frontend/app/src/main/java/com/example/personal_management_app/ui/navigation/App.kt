@@ -14,9 +14,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.example.personal_management_app.ui.screen.HomeScreen
 import com.example.personal_management_app.ui.screen.archive.ArchiveScreen
 import com.example.personal_management_app.ui.screen.auth.ForgotPasswordScreen
@@ -132,7 +134,16 @@ fun PersonalManagementApp(
         composable("forgot_password_screen") {
             ForgotPasswordScreen(navController = navController)
         }
-        composable("notes/{noteId}/edit") {
+        composable(
+            route = "notes/{noteId}/edit?panelId={panelId}",
+            arguments = listOf(
+                navArgument("panelId") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
+            )
+        ) {
             NoteEditScreen(navController = navController)
         }
         composable("notes/add") {
