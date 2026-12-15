@@ -68,6 +68,7 @@ import com.example.personal_management_app.ui.components.reminder.ReminderPicker
 import com.example.personal_management_app.ui.components.reminder.label
 import com.example.personal_management_app.ui.components.utils.ShowToastMessage
 import com.example.personal_management_app.viewmodel.NoteEditViewModel
+import com.example.personal_management_app.viewmodel.NotificationViewModel
 import com.example.personal_management_app.viewmodel.TagViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -444,6 +445,7 @@ fun NoteEditScreen(
     }
 
     if (showCollaboratorSheet) {
+        val notificationViewModel: NotificationViewModel = hiltViewModel()
         NoteCollaboratorSheet(
             collaborators = viewModel.collaborators,
             isOwner = note.isOwner,
@@ -459,6 +461,14 @@ fun NoteEditScreen(
             },
             onRemove = { userId ->
                 viewModel.removeCollaborator(userId)
+            },
+            onLeaveNote = if (!note.isOwner) {
+                {
+                    notificationViewModel.leaveSharedNote(note.id)
+                    navController.popBackStack()
+                }
+            } else {
+                null
             }
         )
     }

@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -23,10 +25,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,11 +55,13 @@ fun NoteCollaboratorSheet(
     onDismiss: () -> Unit,
     onInvite: (emailOrUsername: String, role: String) -> Unit,
     onChangeRole: (userId: String, role: String) -> Unit,
-    onRemove: (userId: String) -> Unit
+    onRemove: (userId: String) -> Unit,
+    onLeaveNote: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var identifier by remember { mutableStateOf("") }
     var selectedRole by remember { mutableStateOf("EDITOR") }
+    var showLeaveConfirm by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -168,6 +175,7 @@ fun NoteCollaboratorSheet(
                             ?: member.userId
                         val subtitle = member.email ?: member.username.orEmpty()
                         val isEditor = member.role.equals("EDITOR", ignoreCase = true)
+                        val isPending = member.status.equals("PENDING", ignoreCase = true)
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -175,13 +183,31 @@ fun NoteCollaboratorSheet(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = displayName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (isPending) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.tertiaryContainer
+                                        ) {
+                                            Text(
+                                                text = "Chờ xác nhận",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 if (subtitle.isNotBlank() && subtitle != displayName) {
                                     Text(
                                         text = subtitle,
@@ -209,7 +235,7 @@ fun NoteCollaboratorSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
-                                        contentDescription = "Xóa cộng tác viên",
+                                        contentDescription = if (isPending) "Hủy lời mời" else "Xóa cộng tác viên",
                                         tint = MaterialTheme.colorScheme.error
                                     )
                                 }
@@ -225,7 +251,48 @@ fun NoteCollaboratorSheet(
                 }
             }
 
+            if (!isOwner && onLeaveNote != null) {
+                HorizontalDivider()
+                OutlinedButton(
+                    onClick = { showLeaveConfirm = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Rời khỏi ghi chú", color = MaterialTheme.colorScheme.error)
+                }
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    if (showLeaveConfirm && onLeaveNote != null) {
+        AlertDialog(
+            onDismissRequest = { showLeaveConfirm = false },
+            title = { Text("Rời khỏi ghi chú?") },
+            text = { Text("Bạn sẽ không còn quyền truy cập ghi chú này cho đến khi chủ sở hữu mời lại.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLeaveConfirm = false
+                        onDismiss()
+                        onLeaveNote()
+                    }
+                ) {
+                    Text("Rời khỏi", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLeaveConfirm = false }) {
+                    Text("Hủy")
+                }
+            }
+        )
     }
 }

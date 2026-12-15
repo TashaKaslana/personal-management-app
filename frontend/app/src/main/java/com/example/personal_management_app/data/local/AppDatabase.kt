@@ -7,6 +7,7 @@ import com.example.personal_management_app.data.local.converters.RoomConverters
 import com.example.personal_management_app.data.local.dao.FeedbackDao
 import com.example.personal_management_app.data.local.dao.LocalMediaDao
 import com.example.personal_management_app.data.local.dao.NoteDao
+import com.example.personal_management_app.data.local.dao.NotificationDao
 import com.example.personal_management_app.data.local.dao.TagDao
 import com.example.personal_management_app.data.local.dao.UserDao
 import com.example.personal_management_app.data.local.entities.LocalMediaEntity
@@ -15,6 +16,7 @@ import com.example.personal_management_app.data.local.sync.SyncQueueDao
 import com.example.personal_management_app.data.local.sync.SyncQueueEntity
 import com.example.personal_management_app.data.entities.FeedbackEntity
 import com.example.personal_management_app.data.entities.NoteEntity
+import com.example.personal_management_app.data.entities.NotificationEntity
 import com.example.personal_management_app.data.entities.TagEntity
 
 @Database(
@@ -24,9 +26,10 @@ import com.example.personal_management_app.data.entities.TagEntity
         UserEntity::class,
         FeedbackEntity::class,
         SyncQueueEntity::class,
-        LocalMediaEntity::class
+        LocalMediaEntity::class,
+        NotificationEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 @TypeConverters(RoomConverters::class)
@@ -37,4 +40,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun feedbackDao(): FeedbackDao
     abstract fun syncQueueDao(): SyncQueueDao
     abstract fun localMediaDao(): LocalMediaDao
+    abstract fun notificationDao(): NotificationDao
 }

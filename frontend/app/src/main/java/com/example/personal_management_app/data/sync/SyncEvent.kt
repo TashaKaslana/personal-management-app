@@ -21,6 +21,11 @@ sealed interface SyncEvent {
         val title: String
     ) : SyncEvent
 
+    data class NotificationActionExpired(
+        val notificationId: String,
+        val message: String
+    ) : SyncEvent
+
     data class AuthExpired(val message: String) : SyncEvent
 
     data class SyncFailed(

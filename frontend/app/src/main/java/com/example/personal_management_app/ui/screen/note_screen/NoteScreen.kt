@@ -87,6 +87,8 @@ fun NoteScreen(
                     "Ghi chú đã bị xóa trên máy chủ — đã lưu bản sao \"${event.title}\""
                 is SyncEvent.NoteAccessRevokedCopyCreated ->
                     "Quyền truy cập đã bị thu hồi — đã lưu bản sao cá nhân \"${event.title}\""
+                is SyncEvent.NotificationActionExpired ->
+                    event.message
                 is SyncEvent.AuthExpired ->
                     event.message
                 is SyncEvent.SyncFailed ->

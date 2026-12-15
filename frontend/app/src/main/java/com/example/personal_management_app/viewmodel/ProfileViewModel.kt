@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.personal_management_app.core.auth.GoogleSignInHelper
+import com.example.personal_management_app.core.notifications.FcmTokenSyncManager
 import com.example.personal_management_app.core.service.SessionManager
 import com.example.personal_management_app.data.entities.ProfileEntity
 import com.example.personal_management_app.data.local.entities.MediaScopeValues
@@ -26,7 +27,8 @@ class ProfileViewModel @Inject constructor(
     private val sessionManager: SessionManager,
     private val userRepository: UserRepository,
     private val mediaRepository: MediaRepository,
-    private val googleSignInHelper: GoogleSignInHelper
+    private val googleSignInHelper: GoogleSignInHelper,
+    private val fcmTokenSyncManager: FcmTokenSyncManager
 ) : ViewModel() {
 
     val currentUserId: String?
@@ -104,10 +106,11 @@ class ProfileViewModel @Inject constructor(
     }
 
     fun logout(context: Context? = null) {
-        sessionManager.clearSession()
-        if (context != null) {
-            val appContext = context.applicationContext
-            viewModelScope.launch {
+        val appContext = context?.applicationContext
+        viewModelScope.launch {
+            fcmTokenSyncManager.unregisterOnLogout()
+            sessionManager.clearSession()
+            if (appContext != null) {
                 googleSignInHelper.signOut(appContext)
             }
         }
