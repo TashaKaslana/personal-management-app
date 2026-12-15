@@ -3,7 +3,6 @@ package com.example.personal_management_app.ui.components.profile
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,11 +38,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.SubcomposeAsyncImage
 import com.example.personal_management_app.ui.theme.FabContainer
 import com.example.personal_management_app.ui.theme.Loginblue
 
@@ -51,7 +50,7 @@ import com.example.personal_management_app.ui.theme.Loginblue
 fun ProfileAvatarSection(
     name: String,
     username: String,
-    avatarBitmap: ImageBitmap?,
+    avatarModel: Any?,
     hasCustomAvatar: Boolean,
     onPickImage: (Uri) -> Unit,
     onRemoveImage: () -> Unit,
@@ -95,12 +94,20 @@ fun ProfileAvatarSection(
                         .clickable { showPickerDialog = true },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (avatarBitmap != null) {
-                        Image(
-                            bitmap = avatarBitmap,
+                    if (avatarModel != null) {
+                        SubcomposeAsyncImage(
+                            model = avatarModel,
                             contentDescription = "Avatar",
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize(),
+                            error = {
+                                Icon(
+                                    imageVector = Icons.Default.Person,
+                                    contentDescription = "Avatar",
+                                    modifier = Modifier.size(54.dp),
+                                    tint = Color(0xFF5F6368)
+                                )
+                            }
                         )
                     } else {
                         Icon(

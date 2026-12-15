@@ -6,7 +6,9 @@ import com.example.personal_management_app.data.local.sync.SyncDomain
 import com.example.personal_management_app.data.local.sync.SyncOperation
 import com.example.personal_management_app.data.local.sync.SyncQueueEntity
 import com.example.personal_management_app.data.local.sync.SyncState
+import com.example.personal_management_app.data.media.MediaRef
 import com.example.personal_management_app.data.remote.BackendApi
+import com.example.personal_management_app.data.remote.UpdateAvatarRequest
 import com.example.personal_management_app.data.remote.UpdateUserRequest
 import com.example.personal_management_app.data.remote.UserDto
 import com.example.personal_management_app.data.repositories.payload
@@ -46,7 +48,19 @@ class UserSyncHandler @Inject constructor(
         )
         classifyHttpError(response)?.let { return it }
 
-        val updatedDto = response.payload()
+        var updatedDto = response.payload()
+
+        val shouldSyncAvatar = (local.avatar == null || MediaRef.isMediaRef(local.avatar)) &&
+            local.avatar != updatedDto.avatarUrl
+        if (shouldSyncAvatar) {
+            val avatarResponse = api.user.updateUserAvatar(
+                userId,
+                UpdateAvatarRequest(avatarUrl = local.avatar)
+            )
+            classifyHttpError(avatarResponse)?.let { return it }
+            updatedDto = avatarResponse.payload()
+        }
+
         userDao.insertUser(updatedDto.toEntity(existing = local))
         return SyncTaskResult.Success
     }
@@ -72,8 +86,8 @@ class UserSyncHandler @Inject constructor(
             password = existing?.password.orEmpty(),
             name = name ?: existing?.name.orEmpty(),
             username = username ?: existing?.username.orEmpty(),
-            // Preserve local avatar file path when present until server avatar upload is implemented.
-            avatar = existing?.avatar ?: avatarUrl,
+            avatar = avatarUrl,
+            hasPassword = hasPassword,
             role = role?.name ?: existing?.role ?: "Student",
             createdAt = createdAt?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
                 ?: existing?.createdAt

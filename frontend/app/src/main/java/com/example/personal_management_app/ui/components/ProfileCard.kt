@@ -1,6 +1,5 @@
 package com.example.personal_management_app.ui.components
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -20,9 +19,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.SubcomposeAsyncImage
 import com.example.personal_management_app.data.entities.ProfileEntity
 import com.example.personal_management_app.ui.theme.FabContainer
-import com.example.personal_management_app.utils.loadAvatarBitmap
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -32,13 +31,9 @@ fun ProfileCard(
     onEditAvatarClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val dateFormat = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
     val formattedCreatedAt = dateFormat.format(profile.createdAt)
-
-    val avatarBitmap = remember(profile.avatar) {
-        loadAvatarBitmap(context, profile.avatar)
-    }
+    val avatarModel = profile.avatar?.takeIf { it.isNotBlank() }
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -65,12 +60,20 @@ fun ProfileCard(
                         .background(FabContainer),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (avatarBitmap != null) {
-                        Image(
-                            bitmap = avatarBitmap,
+                    if (avatarModel != null) {
+                        SubcomposeAsyncImage(
+                            model = avatarModel,
                             contentDescription = "Avatar",
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize(),
+                            error = {
+                                Icon(
+                                    imageVector = Icons.Default.Person,
+                                    contentDescription = "Avatar",
+                                    modifier = Modifier.size(38.dp),
+                                    tint = Color.DarkGray
+                                )
+                            }
                         )
                     } else {
                         Icon(
