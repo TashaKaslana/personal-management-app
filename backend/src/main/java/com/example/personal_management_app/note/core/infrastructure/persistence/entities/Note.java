@@ -100,7 +100,7 @@ public class Note extends BaseFullAuditEntity {
     })
     private NoteTextStyle contentStyle = new NoteTextStyle();
 
-    @Column(name = "background_color", length = 32)
+    @Column(name = "background_color", length = Integer.MAX_VALUE)
     private String backgroundColor;
 
     @NotNull

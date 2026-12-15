@@ -473,6 +473,16 @@ public class NoteService {
     }
 
     /**
+     * Returns true when the note exists and is owned by the current authenticated user.
+     */
+    public boolean isOwner(UUID noteId) {
+        UUID actor = getActorOrThrow();
+        return noteRepository.findById(noteId)
+                .map(note -> actor.equals(note.getCreatedBy()))
+                .orElse(false);
+    }
+
+    /**
      * Resolve the caller's role for an active (non-trashed) note.
      * Throws {@link NoteNotFoundException} if the note is invisible or in trash.
      */
