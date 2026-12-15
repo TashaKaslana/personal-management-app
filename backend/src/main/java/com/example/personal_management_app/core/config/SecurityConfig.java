@@ -38,7 +38,10 @@ public class SecurityConfig {
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/auth/login", "/auth/register", "/auth/firebase").permitAll()
-                        .requestMatchers("/notes/**", "/media/**", "/users/*/avatar").authenticated()
+                        .requestMatchers(
+                                "/notes/**", "/media/**",
+                                "/users/*/avatar", "/feedbacks/**")
+                        .authenticated()
                         .anyRequest().permitAll());
         return http.build();
     }
