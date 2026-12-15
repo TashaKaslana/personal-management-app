@@ -8,6 +8,7 @@ import com.example.personal_management_app.note.core.dtos.UpdateNoteRequest;
 import com.example.personal_management_app.note.core.dtos.NoteTextStyleDto;
 import com.example.personal_management_app.note.collaboration.dtos.CollaboratorDto;
 import com.example.personal_management_app.note.collaboration.enums.CollaboratorRole;
+import com.example.personal_management_app.note.collaboration.enums.CollaboratorStatus;
 import com.example.personal_management_app.note.collaboration.enums.NoteAccessRole;
 import com.example.personal_management_app.note.core.exception.NoteNotFoundException;
 import com.example.personal_management_app.note.core.service.NoteTagService;
@@ -69,18 +70,29 @@ class NoteCollaborationIT {
         assertThatThrownBy(() -> notes.getNoteById(id)).isInstanceOf(NoteNotFoundException.class);
 
         signIn(owner);
-        sharing.setCollaborator(id, member, CollaboratorRole.VIEWER);
+        CollaboratorDto pendingInvite = sharing.setCollaborator(id, member, CollaboratorRole.VIEWER);
+        assertThat(pendingInvite.status()).isEqualTo(CollaboratorStatus.PENDING);
         assertThat(sharing.collaborators(id))
                 .singleElement()
                 .satisfies(c -> {
                     assertThat(c.userId()).isEqualTo(member);
                     assertThat(c.role()).isEqualTo(CollaboratorRole.VIEWER);
+                    assertThat(c.status()).isEqualTo(CollaboratorStatus.PENDING);
                     assertThat(c.email()).isEqualTo(member + "@example.org");
                 });
         assertThat(notes.getNoteById(id).getAccessRole()).isEqualTo(NoteAccessRole.OWNER);
-        assertThat(notes.getNoteById(id).getCollaboratorCount()).isEqualTo(1);
+        // Pending invitees do not count as accepted collaborators
+        assertThat(notes.getNoteById(id).getCollaboratorCount()).isZero();
 
+        // Pending invitee still has NO access until they accept
         signIn(member);
+        assertThat(notes.findAllActive()).isEmpty();
+        assertThatThrownBy(() -> notes.getNoteById(id)).isInstanceOf(NoteNotFoundException.class);
+        assertThatThrownBy(() -> notes.resolveActiveAccessRole(id)).isInstanceOf(NoteNotFoundException.class);
+
+        // Invitee accepts -> gains VIEWER access
+        CollaboratorDto accepted = sharing.acceptInvitation(id);
+        assertThat(accepted.status()).isEqualTo(CollaboratorStatus.ACCEPTED);
         assertThat(sharing.collaborators(id)).hasSize(1);
         assertThat(notes.findAllActive()).singleElement().satisfies(n -> {
             assertThat(n.getId()).isEqualTo(id);
@@ -134,6 +146,76 @@ class NoteCollaborationIT {
         // Owner's tag must still remain intact after member removal
         signIn(owner);
         assertThat(notes.getNoteById(id).getTags()).extracting("name").containsExactly("OwnerPrivateTag");
+    }
+
+    @Test
+    void invitationConsentLifecycle_declineReinviteCancelAndLeave() {
+        UUID owner = UUID.randomUUID();
+        UUID member = UUID.randomUUID();
+        UUID secondInvitee = UUID.randomUUID();
+        jdbc.update("""
+                insert into users (id, created_at, updated_at, name, username, email, password_hash)
+                values (?, now(), now(), 'Owner', ?, ?, 'unused'),
+                       (?, now(), now(), 'Member', ?, ?, 'unused'),
+                       (?, now(), now(), 'Second', ?, ?, 'unused')
+                """,
+                owner, owner.toString(), owner + "@example.org",
+                member, member.toString(), member + "@example.org",
+                secondInvitee, secondInvitee.toString(), secondInvitee + "@example.org");
+
+        signIn(owner);
+        CreateNoteRequest create = new CreateNoteRequest();
+        create.setTitle("Consent Note");
+        create.setContent("{}");
+        UUID noteId = notes.createNote(create).getId();
+
+        // 1. Invite -> Decline -> Re-invite -> Accept
+        sharing.setCollaborator(noteId, member, CollaboratorRole.EDITOR);
+        signIn(member);
+        sharing.declineInvitation(noteId);
+        assertThat(notes.findAllActive()).isEmpty();
+        assertThatThrownBy(() -> sharing.acceptInvitation(noteId))
+                .isInstanceOf(NoteAccessDeniedException.class);
+
+        signIn(owner);
+        assertThat(sharing.collaborators(noteId)).isEmpty();
+        CollaboratorDto reinvited = sharing.setCollaborator(noteId, member, CollaboratorRole.EDITOR);
+        assertThat(reinvited.status()).isEqualTo(CollaboratorStatus.PENDING);
+
+        signIn(member);
+        assertThat(sharing.acceptInvitation(noteId).status()).isEqualTo(CollaboratorStatus.ACCEPTED);
+        assertThat(notes.getNoteById(noteId).getAccessRole()).isEqualTo(NoteAccessRole.EDITOR);
+
+        // 2. Owner invites second user then cancels before accept
+        signIn(owner);
+        sharing.setCollaborator(noteId, secondInvitee, CollaboratorRole.VIEWER);
+        assertThat(sharing.collaborators(noteId)).hasSize(2);
+        // Accepted collaborator only sees ACCEPTED members, not PENDING ones
+        signIn(member);
+        assertThat(sharing.collaborators(noteId))
+                .singleElement()
+                .satisfies(c -> assertThat(c.userId()).isEqualTo(member));
+
+        signIn(owner);
+        sharing.removeCollaborator(noteId, secondInvitee);
+        signIn(secondInvitee);
+        assertThatThrownBy(() -> sharing.acceptInvitation(noteId))
+                .isInstanceOf(NoteNotFoundException.class);
+
+        // 3. Accepted member attaches personal tag, then voluntarily leaves
+        signIn(member);
+        CreateTagRequest memberTagReq = new CreateTagRequest();
+        memberTagReq.setName("LeavingTag");
+        UUID memberTagId = tags.createTag(memberTagReq).getId();
+        noteTags.assignTagToNote(noteId, memberTagId);
+
+        sharing.leaveNote(noteId);
+        assertThat(notes.findAllActive()).isEmpty();
+        assertThatThrownBy(() -> notes.getNoteById(noteId)).isInstanceOf(NoteNotFoundException.class);
+
+        signIn(owner);
+        assertThat(sharing.collaborators(noteId)).isEmpty();
+        assertThat(notes.getNoteById(noteId).getCollaboratorCount()).isZero();
     }
 
     private void signIn(UUID user) {
