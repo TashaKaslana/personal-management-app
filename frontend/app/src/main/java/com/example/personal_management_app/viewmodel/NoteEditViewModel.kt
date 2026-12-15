@@ -21,6 +21,7 @@ import com.example.personal_management_app.data.local.entities.MediaScopeValues
 import com.example.personal_management_app.data.local.sync.SyncDomain
 import com.example.personal_management_app.data.mapper.NoteMapper
 import com.example.personal_management_app.data.media.AudioPlaybackState
+import com.example.personal_management_app.data.media.MediaRef
 import com.example.personal_management_app.data.media.NoteAudioPlayer
 import com.example.personal_management_app.data.realtime.AblyLiveNoteSessionFactory
 import com.example.personal_management_app.data.realtime.CollaboratorPresence
@@ -35,10 +36,12 @@ import com.example.personal_management_app.data.remote.CollaboratorDto
 import com.example.personal_management_app.data.repositories.MediaRepository
 import com.example.personal_management_app.data.repositories.NoteCollaboratorRepository
 import com.example.personal_management_app.data.repositories.NoteRepository
+import com.example.personal_management_app.data.repositories.UserRepository
 import com.example.personal_management_app.data.sync.NoteConflictResolver
 import com.example.personal_management_app.data.sync.SyncEngine
 import com.example.personal_management_app.dtos.NoteEditDto
 import com.example.personal_management_app.dtos.NoteTextStyle
+import com.example.personal_management_app.utils.isRemoteUrl
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,6 +79,7 @@ class NoteEditViewModel @Inject constructor(
     private val mediaRepository: MediaRepository,
     private val audioPlayer: NoteAudioPlayer,
     private val collaboratorRepository: NoteCollaboratorRepository,
+    private val userRepository: UserRepository,
     private val liveSessionFactory: AblyLiveNoteSessionFactory,
     private val sessionManager: SessionManager,
     private val syncEngine: SyncEngine,
@@ -876,10 +880,15 @@ class NoteEditViewModel @Inject constructor(
         val created = liveSessionFactory.create()
         liveSession = created
 
+        val shareableAvatarUrl = userRepository.getProfile(session.userId)?.avatar
+            ?.trim()
+            ?.takeIf { MediaRef.isMediaRef(it) || isRemoteUrl(it) }
+
         val myPresence = CollaboratorPresence(
             userId = session.userId,
             displayName = session.username.ifBlank { "User" },
             role = current.accessRole,
+            avatarUrl = shareableAvatarUrl,
             focusedBlockId = caret.blockId.ifBlank { null },
             isTyping = false
         )

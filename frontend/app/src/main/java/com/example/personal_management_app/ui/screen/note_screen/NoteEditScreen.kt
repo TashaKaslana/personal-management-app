@@ -21,7 +21,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.SubcomposeAsyncImage
+import com.example.personal_management_app.data.media.MediaRef
 import com.example.personal_management_app.data.realtime.LiveConnectionState
+import com.example.personal_management_app.utils.isRemoteUrl
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.DeleteForever
@@ -186,6 +190,9 @@ fun NoteEditScreen(
                     ) {
                         activeCollaborators.take(4).forEach { member ->
                             val initial = member.displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+                            val avatarModel = member.avatarUrl
+                                ?.trim()
+                                ?.takeIf { MediaRef.isMediaRef(it) || isRemoteUrl(it) }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
@@ -197,17 +204,42 @@ fun NoteEditScreen(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(16.dp)
+                                            .size(18.dp)
                                             .clip(CircleShape)
                                             .background(MaterialTheme.colorScheme.primary),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(
-                                            text = initial,
-                                            color = Color.White,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        if (avatarModel != null) {
+                                            SubcomposeAsyncImage(
+                                                model = avatarModel,
+                                                contentDescription = member.displayName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                                loading = {
+                                                    Text(
+                                                        text = initial,
+                                                        color = Color.White,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                },
+                                                error = {
+                                                    Text(
+                                                        text = initial,
+                                                        color = Color.White,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            )
+                                        } else {
+                                            Text(
+                                                text = initial,
+                                                color = Color.White,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = if (member.isTyping) "${member.displayName} đang nhập..." else member.displayName,
