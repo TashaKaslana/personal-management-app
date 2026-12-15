@@ -1,10 +1,15 @@
 package com.example.personal_management_app.ui.layouts
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.example.personal_management_app.ui.components.main_layout.MainFloatingButton
 import com.example.personal_management_app.ui.components.main_layout.MainNavBar
@@ -41,9 +46,16 @@ fun MainLayout(
         Scaffold(
             snackbarHost = snackbarHost,
             topBar = {
-                topBar {
-                    coroutineScope.launch {
-                        if (drawerState.isClosed) drawerState.open() else drawerState.close()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(top = 8.dp)
+                ) {
+                    topBar {
+                        coroutineScope.launch {
+                            if (drawerState.isClosed) drawerState.open() else drawerState.close()
+                        }
                     }
                 }
             },
