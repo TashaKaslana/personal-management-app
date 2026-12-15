@@ -140,4 +140,12 @@ public interface NoteRepository extends JpaRepository<Note, UUID> {
               AND s.id IN (SELECT nt.id.noteId FROM NoteTag nt WHERE nt.id.tagId = :tagId)
             """)
     long countActiveByTagId(@Param("actor") UUID actor, @Param("tagId") UUID tagId);
+
+    // --- Global Admin Counts ---
+
+    @Query("SELECT COUNT(s) FROM Note s WHERE s.deletedAt IS NULL")
+    long countAllActiveNotes();
+
+    @Query("SELECT COUNT(s) FROM Note s WHERE s.createdAt >= :since")
+    long countCreatedSince(@Param("since") OffsetDateTime since);
 }

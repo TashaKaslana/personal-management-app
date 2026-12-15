@@ -97,6 +97,15 @@ public class UserService {
     }
 
     /**
+     * Find current authenticated user
+     */
+    public UserDto getCurrentUser() {
+        UUID actorId = currentUserProvider.getCurrentUserId()
+                .orElseThrow(() -> new UserAccessDeniedException("Authentication is required"));
+        return findById(actorId);
+    }
+
+    /**
      * Find user by ID
      */
     public UserDto findById(UUID id) {
@@ -150,13 +159,6 @@ public class UserService {
             throw new UserUsernameExistsException(request.username());
         }
 
-        // Get role if specified
-        if (request.roleName() != null) {
-            Role role = roleService.findEntityByName(request.roleName())
-                .orElseThrow(() -> new RoleNotFoundException("name", request.roleName()));
-            user.setRole(role);
-        }
-
         userMapper.updateEntity(request, user);
         User savedUser = userRepository.save(user);
         return userMapper.toDto(savedUser);
@@ -190,6 +192,7 @@ public class UserService {
         User user = userRepository.findById(id)
             .orElseThrow(() -> new UserNotFoundException(id.toString()));
 
+        validateCanDeleteUser(user);
         user.setDeletedAt(OffsetDateTime.now());
         userRepository.save(user);
     }
@@ -201,6 +204,14 @@ public class UserService {
 //    @AuditLog(action = AuditAction.USER_DELETE, description = "Bulk user deletion", targetIdExpression = "#ids")
     public void deleteUsers(List<UUID> ids) {
         List<User> users = userRepository.findByIdIn(ids);
+        users.forEach(this::validateCanDeleteUser);
+        long activeSuperAdminsToDelete = users.stream()
+                .filter(u -> u.getDeletedAt() == null && u.getRole() != null && u.getRole().getName() == UserRoleEnum.SUPER_ADMIN)
+                .count();
+        if (activeSuperAdminsToDelete > 0
+                && userRepository.countActiveByRoleName(UserRoleEnum.SUPER_ADMIN) <= activeSuperAdminsToDelete) {
+            throw new UserAccessDeniedException("Cannot delete the last active SUPER_ADMIN");
+        }
         OffsetDateTime now = OffsetDateTime.now();
         users.forEach(user -> user.setDeletedAt(now));
         userRepository.saveAll(users);
@@ -212,6 +223,9 @@ public class UserService {
     @Transactional
 //    @AuditLog(action = AuditAction.USER_DELETE, description = "Hard user deletion", targetIdExpression = "#id")
     public void hardDeleteUser(UUID id) {
+        User user = userRepository.findById(id)
+            .orElseThrow(() -> new UserNotFoundException(id.toString()));
+        validateCanDeleteUser(user);
         userRepository.deleteById(id);
     }
 
@@ -363,13 +377,48 @@ public class UserService {
     }
 
     /**
-     * Change user role
+     * Change user role with hierarchy and safety guardrails:
+     * - Users cannot change their own role.
+     * - Soft-deleted users cannot have their role changed.
+     * - Only SUPER_ADMIN can modify or assign SUPER_ADMIN / ADMIN roles.
+     * - The last active SUPER_ADMIN cannot be demoted.
      */
     @Transactional
 //    @AuditLog(action = AuditAction.USER_UPDATE, description = "User role change", targetIdExpression = "#userId")
     public UserDto changeUserRole(UUID userId, UserRoleEnum newRole) {
+        UUID actorId = currentUserProvider.getCurrentUserId()
+                .orElseThrow(() -> new UserAccessDeniedException("Authentication is required"));
+        if (actorId.equals(userId)) {
+            throw new UserAccessDeniedException("You cannot change your own role");
+        }
+
+        boolean actorIsSuperAdmin = currentUserProvider.hasAnyRole(UserRoleEnum.SUPER_ADMIN.name());
+        boolean actorIsAdmin = currentUserProvider.hasAnyRole(UserRoleEnum.ADMIN.name());
+        if (!actorIsSuperAdmin && !actorIsAdmin) {
+            throw new UserAccessDeniedException("You do not have permission to change user roles");
+        }
+
         User user = userRepository.findById(userId)
             .orElseThrow(() -> new UserNotFoundException(userId.toString()));
+
+        if (user.getDeletedAt() != null) {
+            throw new UserAccessDeniedException("Cannot change role of a deleted user");
+        }
+
+        UserRoleEnum currentRole = user.getRole() != null ? user.getRole().getName() : null;
+
+        if (!actorIsSuperAdmin) {
+            if (isAdminTier(currentRole) || isAdminTier(newRole)) {
+                throw new UserAccessDeniedException("Only SUPER_ADMIN can assign or modify ADMIN or SUPER_ADMIN roles");
+            }
+        }
+
+        if (currentRole == UserRoleEnum.SUPER_ADMIN && newRole != UserRoleEnum.SUPER_ADMIN) {
+            long activeSuperAdmins = userRepository.countActiveByRoleName(UserRoleEnum.SUPER_ADMIN);
+            if (activeSuperAdmins <= 1) {
+                throw new UserAccessDeniedException("Cannot demote the last active SUPER_ADMIN");
+            }
+        }
 
         Role role = roleService.findEntityByName(newRole)
             .orElseThrow(() -> new RoleNotFoundException("name", newRole));
@@ -377,6 +426,26 @@ public class UserService {
         user.setRole(role);
         User savedUser = userRepository.save(user);
         return userMapper.toDto(savedUser);
+    }
+
+    private void validateCanDeleteUser(User target) {
+        UUID actorId = currentUserProvider.getCurrentUserId().orElse(null);
+        if (actorId != null && actorId.equals(target.getId())) {
+            throw new UserAccessDeniedException("You cannot delete your own account via admin endpoint");
+        }
+        UserRoleEnum targetRole = target.getRole() != null ? target.getRole().getName() : null;
+        boolean actorIsSuperAdmin = currentUserProvider.hasAnyRole(UserRoleEnum.SUPER_ADMIN.name());
+        if (!actorIsSuperAdmin && isAdminTier(targetRole)) {
+            throw new UserAccessDeniedException("Only SUPER_ADMIN can delete ADMIN or SUPER_ADMIN accounts");
+        }
+        if (target.getDeletedAt() == null && targetRole == UserRoleEnum.SUPER_ADMIN
+                && userRepository.countActiveByRoleName(UserRoleEnum.SUPER_ADMIN) <= 1) {
+            throw new UserAccessDeniedException("Cannot delete the last active SUPER_ADMIN");
+        }
+    }
+
+    private boolean isAdminTier(UserRoleEnum role) {
+        return role == UserRoleEnum.SUPER_ADMIN || role == UserRoleEnum.ADMIN;
     }
 
     /**

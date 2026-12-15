@@ -224,7 +224,6 @@ data class UpdateUserRequest(
     val name: String? = null,
     val username: String? = null,
     val email: String? = null,
-    val roleName: String? = null,
 )
 
 @Serializable

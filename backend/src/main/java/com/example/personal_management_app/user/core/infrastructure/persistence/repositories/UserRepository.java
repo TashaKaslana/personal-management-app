@@ -2,17 +2,38 @@ package com.example.personal_management_app.user.core.infrastructure.persistence
 
 import com.example.personal_management_app.user.core.infrastructure.persistence.entities.User;
 import com.example.personal_management_app.user.core.infrastructure.persistence.projections.UserEmailProjection;
+import com.example.personal_management_app.user.core.infrastructure.persistence.projections.UserRoleCountProjection;
 import com.example.personal_management_app.user.core.infrastructure.persistence.projections.UserUsernameProjection;
+import com.example.personal_management_app.user.role.enums.UserRoleEnum;
 import com.example.personal_management_app.user.role.infrastructure.persistence.entities.Role;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 public interface UserRepository extends JpaRepository<User, UUID> {
+
+    @Query("select u.role.name from User u where u.id = :id and u.deletedAt is null")
+    Optional<UserRoleEnum> findActiveRoleNameById(@Param("id") UUID id);
+
+    @Query("select count(u) from User u where u.role.name = :roleName and u.deletedAt is null")
+    long countActiveByRoleName(@Param("roleName") UserRoleEnum roleName);
+
+    @Query("select count(u) from User u where u.deletedAt is null")
+    long countActiveUsers();
+
+    @Query("select count(u) from User u where u.deletedAt is not null")
+    long countDeletedUsers();
+
+    @Query("select count(u) from User u where u.createdAt >= :since")
+    long countCreatedSince(@Param("since") OffsetDateTime since);
+
+    @Query("select u.role.name as roleName, count(u) as count from User u where u.deletedAt is null and u.role is not null group by u.role.name")
+    List<UserRoleCountProjection> countActiveGroupedByRole();
 
     @Query("select u.email from User u where u.id = :id and u.deletedAt is null")
     Optional<String> findActiveEmail(@Param("id") UUID id);

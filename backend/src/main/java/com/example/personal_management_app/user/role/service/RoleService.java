@@ -166,10 +166,17 @@ public class RoleService {
     }
 
     /**
-     * Get an owner role
+     * Get super admin role
      */
-    public RoleDto getOwnerRole() {
-        return findByName(UserRoleEnum.OWNER);
+    public RoleDto getSuperAdminRole() {
+        return findByName(UserRoleEnum.SUPER_ADMIN);
+    }
+
+    /**
+     * Get moderation role
+     */
+    public RoleDto getModerationRole() {
+        return findByName(UserRoleEnum.MODERATION);
     }
 
     // Internal method for getting entity (used by other services)
