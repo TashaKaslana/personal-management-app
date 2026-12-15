@@ -30,6 +30,7 @@ class TagRepository @Inject constructor(
 ) {
     private val tagDao = db.tagDao()
     private val noteDao = db.noteDao()
+    private val panelUserMetaDao = db.panelUserMetaDao()
     private val syncQueueDao = db.syncQueueDao()
 
     val currentUserId: String?
@@ -107,13 +108,19 @@ class TagRepository @Inject constructor(
                 )
             )
 
-            // Keep local note tag labels consistent offline; server PUT /tags/{id} updates links automatically.
+            // Keep local note & panel tag labels consistent offline; server PUT /tags/{id} updates links automatically.
             if (oldName != newName) {
                 noteDao.getAllRaw(uid)
                     .filter { oldName in it.tags }
                     .forEach { note ->
                         val renamedTags = note.tags.map { if (it == oldName) newName else it }.distinct()
                         noteDao.updateNote(note.copy(tags = renamedTags))
+                    }
+                panelUserMetaDao.getAllByUser(uid)
+                    .filter { oldName in it.tags }
+                    .forEach { meta ->
+                        val renamed = meta.tags.map { if (it == oldName) newName else it }.distinct()
+                        panelUserMetaDao.upsert(meta.copy(tags = renamed, updatedAt = now))
                     }
             }
 
@@ -148,11 +155,21 @@ class TagRepository @Inject constructor(
             )
             tagDao.deleteTagById(id)
 
-            // Remove deleted tag label from local notes immediately; server DELETE /tags/{id} cleans links.
+            // Remove deleted tag label from local notes & panels immediately; server DELETE /tags/{id} cleans links.
             noteDao.getAllRaw(uid)
                 .filter { existing.name in it.tags }
                 .forEach { note ->
                     noteDao.updateNote(note.copy(tags = note.tags.filterNot { it == existing.name }))
+                }
+            panelUserMetaDao.getAllByUser(uid)
+                .filter { existing.name in it.tags }
+                .forEach { meta ->
+                    val nextTags = meta.tags.filterNot { it == existing.name }
+                    if (nextTags.isEmpty() && meta.reminder == null) {
+                        panelUserMetaDao.delete(uid, meta.noteId, meta.panelId)
+                    } else {
+                        panelUserMetaDao.upsert(meta.copy(tags = nextTags, updatedAt = now))
+                    }
                 }
         }
 
