@@ -13,12 +13,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.sp
@@ -222,13 +224,16 @@ fun NoteStyledField(
     readOnly: Boolean = false,
     selectionOverride: TextRange? = null,
     selectionOverrideRevision: Long = 0L,
-    onCompositionChanged: (Boolean) -> Unit = {}
+    onCompositionChanged: (Boolean) -> Unit = {},
+    remoteCursors: List<RemoteCursor> = emptyList()
 ) {
     var fieldValue by remember(fieldKey) {
         mutableStateOf(TextFieldValue(text, TextRange(text.length)))
     }
     var lastAppliedOverrideRevision by remember(fieldKey) { mutableStateOf(0L) }
     var lastReportedComposing by remember(fieldKey) { mutableStateOf(false) }
+    var textLayoutResult by remember(fieldKey) { mutableStateOf<TextLayoutResult?>(null) }
+    val textMeasurer = rememberTextMeasurer()
 
     val activeOverride = if (
         selectionOverride != null &&
@@ -276,7 +281,14 @@ fun NoteStyledField(
         },
         readOnly = readOnly,
         textStyle = style,
+        onTextLayout = { textLayoutResult = it },
         modifier = modifier
+            .drawRemoteCursors(
+                remoteCursors = remoteCursors,
+                textLayoutResult = textLayoutResult,
+                textLength = displayText.length,
+                textMeasurer = textMeasurer
+            )
             .then(
                 if (focusRequester != null) {
                     Modifier.focusRequester(focusRequester)

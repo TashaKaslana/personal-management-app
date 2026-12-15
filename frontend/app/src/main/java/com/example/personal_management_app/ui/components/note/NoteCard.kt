@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.personal_management_app.data.crdt.NoteCaretOverride
 import com.example.personal_management_app.data.local.sync.SyncState
+import com.example.personal_management_app.data.realtime.CollaboratorPresence
 import com.example.personal_management_app.dtos.NoteEditDto
 import com.example.personal_management_app.dtos.toCompose
 
@@ -58,6 +59,7 @@ fun NoteCardTextEditor(
     readOnly: Boolean = false,
     caretOverride: NoteCaretOverride? = null,
     onTitleCompositionChanged: (Boolean) -> Unit = {},
+    activeCollaborators: List<CollaboratorPresence> = emptyList(),
 ) {
     val scrollState = rememberScrollState()
     var bodyState by remember { mutableStateOf(note.content) }
@@ -67,6 +69,9 @@ fun NoteCardTextEditor(
     ) {
         TextRange(caretOverride.start, caretOverride.end)
     } else null
+    val titleRemoteCursors = remember(activeCollaborators, note.id) {
+        activeCollaborators.remoteCursorsFor(NoteStyleTarget.Title, note.id)
+    }
 
     Column(
         modifier = modifier
@@ -85,6 +90,7 @@ fun NoteCardTextEditor(
             selectionOverride = titleOverride,
             selectionOverrideRevision = caretOverride?.revision ?: 0L,
             onCompositionChanged = onTitleCompositionChanged,
+            remoteCursors = titleRemoteCursors,
             modifier = Modifier.fillMaxWidth()
         )
 

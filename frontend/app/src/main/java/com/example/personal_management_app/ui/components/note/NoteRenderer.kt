@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
 import com.example.personal_management_app.data.crdt.NoteCaretOverride
 import com.example.personal_management_app.data.media.AudioPlaybackState
+import com.example.personal_management_app.data.realtime.CollaboratorPresence
 import com.example.personal_management_app.utils.toComposeColor
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -379,6 +380,7 @@ fun NoteRenderer(
     readOnly: Boolean = false,
     caretOverride: NoteCaretOverride? = null,
     onCompositionChanged: (Boolean) -> Unit = {},
+    activeCollaborators: List<CollaboratorPresence> = emptyList(),
     audioPlaybackState: AudioPlaybackState = AudioPlaybackState(),
     onToggleAudio: (String) -> Unit = {},
     onSeekAudio: (String, Long) -> Unit = { _, _ -> }
@@ -397,6 +399,9 @@ fun NoteRenderer(
                     ) {
                         TextRange(caretOverride.start, caretOverride.end)
                     } else null
+                    val blockCursors = remember(activeCollaborators, block.id) {
+                        activeCollaborators.remoteCursorsFor(NoteStyleTarget.Text, block.id)
+                    }
                     NoteStyledField(
                         text = block.text,
                         spans = block.spans,
@@ -409,6 +414,7 @@ fun NoteRenderer(
                         selectionOverride = overrideRange,
                         selectionOverrideRevision = caretOverride?.revision ?: 0L,
                         onCompositionChanged = onCompositionChanged,
+                        remoteCursors = blockCursors,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -421,6 +427,9 @@ fun NoteRenderer(
                     ) {
                         TextRange(caretOverride.start, caretOverride.end)
                     } else null
+                    val blockCursors = remember(activeCollaborators, block.id) {
+                        activeCollaborators.remoteCursorsFor(NoteStyleTarget.Checkbox, block.id)
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
@@ -444,6 +453,7 @@ fun NoteRenderer(
                             selectionOverride = overrideRange,
                             selectionOverrideRevision = caretOverride?.revision ?: 0L,
                             onCompositionChanged = onCompositionChanged,
+                            remoteCursors = blockCursors,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -466,6 +476,9 @@ fun NoteRenderer(
                     ) {
                         TextRange(caretOverride.start, caretOverride.end)
                     } else null
+                    val panelTitleCursors = remember(activeCollaborators, block.id) {
+                        activeCollaborators.remoteCursorsFor(NoteStyleTarget.PanelTitle, block.id)
+                    }
                     NotePanel(
                         block = block,
                         textStyle = textStyle,
@@ -477,6 +490,7 @@ fun NoteRenderer(
                         titleSelectionOverride = panelTitleOverride,
                         titleSelectionOverrideRevision = caretOverride?.revision ?: 0L,
                         onTitleCompositionChanged = onCompositionChanged,
+                        titleRemoteCursors = panelTitleCursors,
                         onTitleEdit = { title, start, end ->
                             onModelTitleChange(block.id, title, start, end)
                         }
@@ -496,6 +510,7 @@ fun NoteRenderer(
                             readOnly = readOnly,
                             caretOverride = caretOverride,
                             onCompositionChanged = onCompositionChanged,
+                            activeCollaborators = activeCollaborators,
                             audioPlaybackState = audioPlaybackState,
                             onToggleAudio = onToggleAudio,
                             onSeekAudio = onSeekAudio
@@ -520,6 +535,7 @@ private fun NotePanel(
     titleSelectionOverride: TextRange? = null,
     titleSelectionOverrideRevision: Long = 0L,
     onTitleCompositionChanged: (Boolean) -> Unit = {},
+    titleRemoteCursors: List<RemoteCursor> = emptyList(),
     content: @Composable (TextStyle) -> Unit
 ) {
     val decorated = block.type != NotePanelType.Inherit
@@ -587,6 +603,7 @@ private fun NotePanel(
                     selectionOverride = titleSelectionOverride,
                     selectionOverrideRevision = titleSelectionOverrideRevision,
                     onCompositionChanged = onTitleCompositionChanged,
+                    remoteCursors = titleRemoteCursors,
                     modifier = Modifier.fillMaxWidth()
                 )
                 content(panelStyle)

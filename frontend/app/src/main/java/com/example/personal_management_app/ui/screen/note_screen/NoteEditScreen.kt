@@ -4,6 +4,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,6 +64,7 @@ import com.example.personal_management_app.ui.components.note.NoteCardTextEditor
 import com.example.personal_management_app.ui.components.note.NoteCollaboratorSheet
 import com.example.personal_management_app.ui.components.note.NoteRenderer
 import com.example.personal_management_app.ui.components.note.NoteThemedSurface
+import com.example.personal_management_app.ui.components.note.collaboratorCursorColor
 import com.example.personal_management_app.ui.components.note.noteContentColor
 import com.example.personal_management_app.ui.components.reminder.ReminderPickerDialog
 import com.example.personal_management_app.ui.components.reminder.label
@@ -191,6 +193,7 @@ fun NoteEditScreen(
                     ) {
                         activeCollaborators.take(4).forEach { member ->
                             val initial = member.displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+                            val cursorColor = collaboratorCursorColor(member.userId)
                             val avatarModel = member.avatarUrl
                                 ?.trim()
                                 ?.takeIf { MediaRef.isMediaRef(it) || isRemoteUrl(it) }
@@ -207,7 +210,8 @@ fun NoteEditScreen(
                                         modifier = Modifier
                                             .size(18.dp)
                                             .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primary),
+                                            .background(cursorColor)
+                                            .border(1.5.dp, cursorColor, CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (avatarModel != null) {
@@ -349,6 +353,7 @@ fun NoteEditScreen(
                     readOnly = readOnly,
                     caretOverride = viewModel.caretOverride,
                     onTitleCompositionChanged = viewModel::onFieldCompositionChanged,
+                    activeCollaborators = activeCollaborators,
                     bodyContent = {
                         val audioPlaybackState by viewModel.audioPlaybackState.collectAsStateWithLifecycle()
                         NoteRenderer(
@@ -365,6 +370,7 @@ fun NoteEditScreen(
                             readOnly = readOnly,
                             caretOverride = viewModel.caretOverride,
                             onCompositionChanged = viewModel::onFieldCompositionChanged,
+                            activeCollaborators = activeCollaborators,
                             audioPlaybackState = audioPlaybackState,
                             onToggleAudio = viewModel::toggleAudio,
                             onSeekAudio = viewModel::seekAudio
