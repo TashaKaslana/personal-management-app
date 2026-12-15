@@ -15,7 +15,11 @@ import androidx.core.content.ContextCompat
 import com.example.personal_management_app.MainActivity
 import com.example.personal_management_app.R
 import com.example.personal_management_app.data.repositories.NoteRepository
+import com.example.personal_management_app.data.repositories.PanelUserMetaRepository
+import com.example.personal_management_app.ui.components.note.NoteBlock
+import com.example.personal_management_app.ui.components.note.flattenBlocks
 import com.example.personal_management_app.ui.components.note.getNotePlainText
+import com.example.personal_management_app.ui.components.note.loadNoteContent
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -23,6 +27,7 @@ import javax.inject.Inject
 class ReminderAlarmReceiver : BroadcastReceiver() {
 
     @Inject lateinit var noteRepository: NoteRepository
+    @Inject lateinit var panelUserMetaRepository: PanelUserMetaRepository
     @Inject lateinit var scheduler: ReminderScheduler
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -38,6 +43,22 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
     }
 
     private fun reschedule(reminderId: String) {
+        val panelPair = ReminderScheduler.parsePanelAlarmId(reminderId)
+        if (panelPair != null) {
+            val (noteId, panelId) = panelPair
+            val note = noteRepository.get(noteId) ?: return
+            val meta = panelUserMetaRepository.get(noteId, panelId) ?: return
+            val reminder = meta.reminder ?: return
+            val next = scheduler.nextAfterFired(reminder) ?: return
+            val panel = loadNoteContent(note.content)
+                .flattenBlocks()
+                .filterIsInstance<NoteBlock.ModelBox>()
+                .find { it.id == panelId } ?: return
+            val updatedReminder = reminder.copy(atMillis = next)
+            panelUserMetaRepository.setReminder(noteId, panelId, updatedReminder)
+            scheduler.applyPanelReminder(noteId, note.title, panel, updatedReminder)
+            return
+        }
         val note = noteRepository.get(reminderId) ?: return
         val reminder = note.reminder ?: return
         val next = scheduler.nextAfterFired(reminder) ?: return

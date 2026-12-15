@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items as lazyRowItems
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
@@ -21,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -58,6 +61,7 @@ import com.example.personal_management_app.ui.components.note.NoteHeading
 import com.example.personal_management_app.ui.components.note.NoteSyncIndicators
 import com.example.personal_management_app.ui.components.note.NoteThemedSurface
 import com.example.personal_management_app.ui.components.note.buildStyledText
+import com.example.personal_management_app.ui.components.note.checkboxProgress
 import com.example.personal_management_app.ui.components.note.loadTitleSpans
 import com.example.personal_management_app.ui.components.note.noteContentColor
 import com.example.personal_management_app.ui.components.tag.TagChip
@@ -110,8 +114,12 @@ fun NoteScreen(
         }
     }
 
-    val notesList = remember(notes, searchQuery) {
+    val panelUserMeta by viewModel.panelUserMeta.collectAsStateWithLifecycle()
+    val notesList = remember(notes, panelUserMeta, searchQuery) {
         viewModel.filterNotes(archived = false, query = searchQuery)
+    }
+    val pinnedPanels = remember(notes, searchQuery) {
+        viewModel.filterPinnedPanels(query = searchQuery)
     }
 
     MainLayout(
@@ -241,6 +249,76 @@ fun NoteScreen(
                     }
 
                     Column(modifier = Modifier.fillMaxSize()) {
+                        if (pinnedPanels.isNotEmpty()) {
+                            Text(
+                                text = "BẢNG ĐÃ GHIM (${pinnedPanels.size})",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.Gray,
+                                modifier = Modifier.padding(bottom = 6.dp)
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 12.dp)
+                            ) {
+                                lazyRowItems(pinnedPanels, key = { "${it.note.id}:${it.panel.id}" }) { item ->
+                                    val panelBg = item.panel.backgroundColor ?: item.note.backgroundColor
+                                    val panelColor = noteContentColor(panelBg)
+                                    NoteThemedSurface(
+                                        background = panelBg,
+                                        onClick = {
+                                            navController.navigate("notes/${item.note.id}/edit?panelId=${item.panel.id}")
+                                        },
+                                        modifier = Modifier.width(164.dp)
+                                    ) {
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(10.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.PushPin,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = item.panel.name,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = panelColor,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Text(
+                                                text = item.note.title.ifBlank { "Không tiêu đề" },
+                                                fontSize = 10.sp,
+                                                color = panelColor.copy(alpha = 0.7f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (item.panel.showProgress) {
+                                                val (checked, total) = item.panel.checkboxProgress()
+                                                val pct = if (total == 0) 0 else (checked * 100) / total
+                                                Text(
+                                                    text = "$pct% ($checked/$total)",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         Text(
                             text = headerText,
                             fontSize = 11.sp,

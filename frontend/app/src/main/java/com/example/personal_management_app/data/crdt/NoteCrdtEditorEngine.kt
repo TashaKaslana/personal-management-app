@@ -248,6 +248,26 @@ class NoteCrdtEditorEngine(
         return CrdtLocalMutationResult(delta, doc.project())
     }
 
+    fun updatePanelName(blockId: String, name: String): CrdtLocalMutationResult {
+        val delta = doc.updatePanelName(blockId, name)
+        return CrdtLocalMutationResult(delta, doc.project())
+    }
+
+    fun updatePanelPinned(blockId: String, pinned: Boolean): CrdtLocalMutationResult {
+        val delta = doc.updatePanelPinned(blockId, pinned)
+        return CrdtLocalMutationResult(delta, doc.project())
+    }
+
+    fun updatePanelShowBorder(blockId: String, showBorder: Boolean): CrdtLocalMutationResult {
+        val delta = doc.updatePanelShowBorder(blockId, showBorder)
+        return CrdtLocalMutationResult(delta, doc.project())
+    }
+
+    fun updatePanelShowProgress(blockId: String, showProgress: Boolean): CrdtLocalMutationResult {
+        val delta = doc.updatePanelShowProgress(blockId, showProgress)
+        return CrdtLocalMutationResult(delta, doc.project())
+    }
+
     fun upsertBlock(
         block: NoteBlock,
         index: Int? = null,

@@ -61,6 +61,7 @@ import com.example.personal_management_app.ui.components.note.NoteContentPreview
 import com.example.personal_management_app.ui.components.note.NoteHeading
 import com.example.personal_management_app.ui.components.note.NoteThemedSurface
 import com.example.personal_management_app.ui.components.note.buildStyledText
+import com.example.personal_management_app.ui.components.note.extractPlainText
 import com.example.personal_management_app.ui.components.reminder.label
 import com.example.personal_management_app.ui.components.note.loadTitleSpans
 import com.example.personal_management_app.ui.components.note.noteContentColor
@@ -79,6 +80,7 @@ fun ReminderScreen(
 ) {
     var searchQuery by remember { mutableStateOf("") }
     val notes by viewModel.notes.collectAsStateWithLifecycle()
+    val panelUserMeta by viewModel.panelUserMeta.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val tags by tagViewModel.tags.collectAsStateWithLifecycle()
     val tagColors = remember(tags) { tags.associate { it.name to it.color } }
@@ -112,6 +114,10 @@ fun ReminderScreen(
     val reminderList = remember(notes, searchQuery) {
         viewModel.filterReminders(searchQuery)
     }
+    val panelReminderList = remember(notes, panelUserMeta, searchQuery) {
+        viewModel.filterPanelReminders(searchQuery)
+    }
+    val hasAnyReminders = reminderList.isNotEmpty() || panelReminderList.isNotEmpty()
 
     MainLayout(
         navController = navController,
@@ -136,7 +142,7 @@ fun ReminderScreen(
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp)
         ) {
-            if (reminderList.isEmpty()) {
+            if (!hasAnyReminders) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -149,10 +155,11 @@ fun ReminderScreen(
                     )
                 }
             } else {
+                val totalReminders = reminderList.size + panelReminderList.size
                 Column(modifier = Modifier.fillMaxSize()) {
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = if (searchQuery.isNotBlank()) "KẾT QUẢ TÌM KIẾM (${reminderList.size})" else "SẮP TỚI",
+                        text = if (searchQuery.isNotBlank()) "KẾT QUẢ TÌM KIẾM ($totalReminders)" else "SẮP TỚI",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.Gray,
@@ -164,6 +171,87 @@ fun ReminderScreen(
                         verticalItemSpacing = 10.dp,
                         modifier = Modifier.fillMaxSize()
                     ) {
+                        items(panelReminderList, key = { "panel:${it.note.id}:${it.panel.id}" }) { item ->
+                            val bg = item.panel.backgroundColor ?: item.note.backgroundColor
+                            val contentColor = noteContentColor(bg)
+                            NoteThemedSurface(
+                                background = bg,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = {
+                                    navController.navigate("notes/${item.note.id}/edit?panelId=${item.panel.id}")
+                                }
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp)
+                                ) {
+                                    Text(
+                                        text = item.panel.name,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = contentColor,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Bảng trong: ${item.note.title.ifBlank { "Không tiêu đề" }}",
+                                        fontSize = 10.sp,
+                                        color = contentColor.copy(alpha = 0.7f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val preview = remember(item.panel) { item.panel.extractPlainText() }
+                                    if (preview.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = preview,
+                                            fontSize = 12.sp,
+                                            color = contentColor.copy(alpha = 0.85f),
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (item.tags.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            maxLines = 2
+                                        ) {
+                                            item.tags.forEach { name ->
+                                                TagChip(name = name, color = tagColors[name])
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color.White.copy(alpha = 0.6f)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.AccessTime,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(11.dp),
+                                                tint = Color.DarkGray
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = item.reminder.label(),
+                                                fontSize = 10.sp,
+                                                color = Color.DarkGray,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         items(reminderList, key = { it.id }) { note ->
                             val contentColor = noteContentColor(note.backgroundColor)
                             NoteThemedSurface(

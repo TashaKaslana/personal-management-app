@@ -1,6 +1,7 @@
 package com.example.personal_management_app.data.crdt
 
 import com.example.personal_management_app.dtos.NoteTextStyle
+import com.example.personal_management_app.ui.components.note.DEFAULT_PANEL_NAME
 import com.example.personal_management_app.ui.components.note.NoteBlock
 import com.example.personal_management_app.ui.components.note.NoteContentDocument
 import com.example.personal_management_app.ui.components.note.NoteHeading
@@ -45,6 +46,10 @@ object NoteCrdtSchema {
     const val KEY_URI = "uri"
     const val KEY_DURATION_MS = "durationMs"
     const val KEY_PANEL_TYPE = "panelType"
+    const val KEY_PANEL_NAME = "panelName"
+    const val KEY_SHOW_BORDER = "showBorder"
+    const val KEY_PINNED = "pinned"
+    const val KEY_SHOW_PROGRESS = "showProgress"
 
     // Block type discriminators (match @SerialName on NoteBlock subclasses)
     const val TYPE_TEXT = "Text"
@@ -151,6 +156,7 @@ object NoteCrdtProjector {
 
             is NoteBlock.ModelBox -> {
                 tx.set(blockObj, NoteCrdtSchema.KEY_TYPE, NoteCrdtSchema.TYPE_MODEL_BOX)
+                tx.set(blockObj, NoteCrdtSchema.KEY_PANEL_NAME, block.name.ifBlank { DEFAULT_PANEL_NAME })
                 val textObj = tx.set(blockObj, NoteCrdtSchema.KEY_TEXT, ObjectType.TEXT)
                 writeTextAndSpans(tx, textObj, block.title, block.titleSpans)
                 tx.set(blockObj, NoteCrdtSchema.KEY_HEADING, block.titleHeading.name)
@@ -160,6 +166,9 @@ object NoteCrdtProjector {
                 } else {
                     tx.setNull(blockObj, NoteCrdtSchema.KEY_BACKGROUND_COLOR)
                 }
+                tx.set(blockObj, NoteCrdtSchema.KEY_SHOW_BORDER, block.showBorder)
+                tx.set(blockObj, NoteCrdtSchema.KEY_PINNED, block.pinned)
+                tx.set(blockObj, NoteCrdtSchema.KEY_SHOW_PROGRESS, block.showProgress)
                 val nestedListObj = tx.set(blockObj, NoteCrdtSchema.KEY_BLOCKS, ObjectType.LIST)
                 block.blocks.forEachIndexed { idx, child ->
                     val childMapObj = tx.insert(nestedListObj, idx.toLong(), ObjectType.MAP)
@@ -264,17 +273,27 @@ object NoteCrdtProjector {
 
             NoteCrdtSchema.TYPE_MODEL_BOX -> {
                 val (title, titleSpans) = readTextAndSpans(read, blockObj, NoteCrdtSchema.KEY_TEXT)
+                val name = readString(read, blockObj, NoteCrdtSchema.KEY_PANEL_NAME)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: DEFAULT_PANEL_NAME
                 val titleHeading = readHeading(read, blockObj)
                 val panelType = readPanelType(read, blockObj)
                 val backgroundColor = readNullableString(read, blockObj, NoteCrdtSchema.KEY_BACKGROUND_COLOR)
+                val showBorder = readBoolean(read, blockObj, NoteCrdtSchema.KEY_SHOW_BORDER) ?: true
+                val pinned = readBoolean(read, blockObj, NoteCrdtSchema.KEY_PINNED) ?: false
+                val showProgress = readBoolean(read, blockObj, NoteCrdtSchema.KEY_SHOW_PROGRESS) ?: false
                 val children = readBlocksList(read, blockObj, NoteCrdtSchema.KEY_BLOCKS)
                 NoteBlock.ModelBox(
                     id = id,
+                    name = name,
                     title = title,
                     titleHeading = titleHeading,
                     titleSpans = titleSpans,
                     type = panelType,
                     backgroundColor = backgroundColor,
+                    showBorder = showBorder,
+                    pinned = pinned,
+                    showProgress = showProgress,
                     blocks = children
                 )
             }

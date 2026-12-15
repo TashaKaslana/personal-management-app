@@ -17,6 +17,7 @@ import com.example.personal_management_app.data.crdt.NoteCrdtEditorEngine
 import com.example.personal_management_app.data.crdt.NoteCrdtProjection
 import com.example.personal_management_app.data.entities.NoteEntity
 import com.example.personal_management_app.data.entities.NoteReminder
+import com.example.personal_management_app.data.entities.PanelUserMetaEntity
 import com.example.personal_management_app.data.local.entities.MediaScopeValues
 import com.example.personal_management_app.data.local.sync.SyncDomain
 import com.example.personal_management_app.data.mapper.NoteMapper
@@ -36,6 +37,7 @@ import com.example.personal_management_app.data.remote.CollaboratorDto
 import com.example.personal_management_app.data.repositories.MediaRepository
 import com.example.personal_management_app.data.repositories.NoteCollaboratorRepository
 import com.example.personal_management_app.data.repositories.NoteRepository
+import com.example.personal_management_app.data.repositories.PanelUserMetaRepository
 import com.example.personal_management_app.data.repositories.UserRepository
 import com.example.personal_management_app.data.sync.NoteConflictResolver
 import com.example.personal_management_app.data.sync.SyncEngine
@@ -49,6 +51,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import com.example.personal_management_app.ui.components.note.DEFAULT_PANEL_NAME
 import com.example.personal_management_app.ui.components.note.NoteBlock
 import com.example.personal_management_app.ui.components.note.NoteCaret
 import com.example.personal_management_app.ui.components.note.NoteContentDocument
@@ -57,13 +60,16 @@ import com.example.personal_management_app.ui.components.note.NoteInlineStyle
 import com.example.personal_management_app.ui.components.note.NotePanelType
 import com.example.personal_management_app.ui.components.note.NoteStyleTarget
 import com.example.personal_management_app.ui.components.note.containsBlock
+import com.example.personal_management_app.ui.components.note.deepCopyForDuplicate
 import com.example.personal_management_app.ui.components.note.encodeNoteImageTheme
+import com.example.personal_management_app.ui.components.note.findParentPanelId
 import com.example.personal_management_app.ui.components.note.flattenBlocks
 import com.example.personal_management_app.ui.components.note.loadNoteContent
 import com.example.personal_management_app.ui.components.note.loadTitleSpans
 import com.example.personal_management_app.ui.components.note.newNoteBlockId
 import com.example.personal_management_app.ui.components.note.saveNoteContent
 import com.example.personal_management_app.ui.components.note.selectionHasStyle
+import com.example.personal_management_app.ui.screen.reminder.ReminderScheduler
 import kotlin.math.max
 import kotlin.math.min
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -76,6 +82,8 @@ import java.util.UUID
 class NoteEditViewModel @Inject constructor(
     private val mapper: NoteMapper,
     private val noteRepository: NoteRepository,
+    private val panelUserMetaRepository: PanelUserMetaRepository,
+    private val reminderScheduler: ReminderScheduler,
     private val mediaRepository: MediaRepository,
     private val audioPlayer: NoteAudioPlayer,
     private val collaboratorRepository: NoteCollaboratorRepository,
@@ -88,12 +96,22 @@ class NoteEditViewModel @Inject constructor(
     val isOnline get() = syncEngine.isOnline
     val audioPlaybackState: StateFlow<AudioPlaybackState> get() = audioPlayer.state
     private val noteId: String? = savedStateHandle.get<String>("noteId")
+    private val initialPanelId: String? = savedStateHandle.get<String>("panelId")?.takeIf { it.isNotBlank() }
 
     private val _liveConnectionState = MutableStateFlow(LiveConnectionState.IDLE)
     val liveConnectionState: StateFlow<LiveConnectionState> = _liveConnectionState.asStateFlow()
 
     private val _activeCollaborators = MutableStateFlow<List<CollaboratorPresence>>(emptyList())
     val activeCollaborators: StateFlow<List<CollaboratorPresence>> = _activeCollaborators.asStateFlow()
+
+    private val _panelUserMetaByPanelId = MutableStateFlow<Map<String, PanelUserMetaEntity>>(emptyMap())
+    val panelUserMetaByPanelId: StateFlow<Map<String, PanelUserMetaEntity>> = _panelUserMetaByPanelId.asStateFlow()
+
+    var activePanelId by mutableStateOf<String?>(initialPanelId)
+        private set
+
+    var pendingScrollToPanelId by mutableStateOf<String?>(initialPanelId)
+        private set
 
     var liveAccessNotice by mutableStateOf<String?>(null)
         private set
@@ -282,11 +300,103 @@ class NoteEditViewModel @Inject constructor(
         pendingPanelFocusId = null
     }
 
+    fun selectPanel(panelId: String?) {
+        activePanelId = panelId
+    }
+
+    fun consumePendingScrollToPanel() {
+        pendingScrollToPanelId = null
+    }
+
+    fun panelById(id: String): NoteBlock.ModelBox? =
+        allBlocks.filterIsInstance<NoteBlock.ModelBox>().find { it.id == id }
+
+    fun renamePanel(panelId: String, name: String): String? {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return "Tên bảng không được để trống"
+        val engine = ensureCrdtEngine() ?: return null
+        val res = engine.updatePanelName(panelId, trimmed)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
+        return null
+    }
+
+    fun togglePanelPinned(panelId: String) {
+        val panel = panelById(panelId) ?: return
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.updatePanelPinned(panelId, !panel.pinned)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
+    }
+
+    fun togglePanelShowBorder(panelId: String) {
+        val panel = panelById(panelId) ?: return
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.updatePanelShowBorder(panelId, !panel.showBorder)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
+    }
+
+    fun togglePanelShowProgress(panelId: String) {
+        val panel = panelById(panelId) ?: return
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.updatePanelShowProgress(panelId, !panel.showProgress)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
+    }
+
+    fun setPanelReminder(panelId: String, reminder: NoteReminder) {
+        val current = note ?: return
+        val panel = panelById(panelId) ?: return
+        panelUserMetaRepository.setReminder(current.id, panelId, reminder)
+        reminderScheduler.applyPanelReminder(current.id, current.title, panel, reminder)
+    }
+
+    fun clearPanelReminder(panelId: String) {
+        val current = note ?: return
+        panelUserMetaRepository.setReminder(current.id, panelId, null)
+        reminderScheduler.cancelPanelReminder(current.id, panelId)
+    }
+
+    fun togglePanelTag(panelId: String, tagName: String) {
+        val current = note ?: return
+        panelUserMetaRepository.toggleTag(current.id, panelId, tagName)
+    }
+
+    fun duplicatePanel(panelId: String) {
+        val panel = panelById(panelId) ?: return
+        val engine = ensureCrdtEngine() ?: return
+        val parentPanelId = blocks.findParentPanelId(panelId)
+        val siblingList = if (parentPanelId != null) {
+            panelById(parentPanelId)?.blocks ?: return
+        } else {
+            blocks
+        }
+        val idx = siblingList.indexOfFirst { it.id == panelId }
+        val insertAt = if (idx >= 0) idx + 1 else siblingList.size
+        val copy = panel.deepCopyForDuplicate()
+        val res = engine.upsertBlock(copy, index = insertAt, parentModelBoxId = parentPanelId)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
+        activePanelId = copy.id
+    }
+
+    fun deletePanel(panelId: String) {
+        val current = note ?: return
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.deleteBlock(panelId)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
+        panelUserMetaRepository.deletePanelMeta(current.id, panelId)
+        reminderScheduler.cancelPanelReminder(current.id, panelId)
+        if (activePanelId == panelId) {
+            activePanelId = null
+        }
+        if (caret.blockId == panelId) {
+            caret = NoteCaret()
+        }
+    }
+
     fun updateTitle(title: String, start: Int = title.length, end: Int = title.length) {
         val current = note ?: return
         val nextCaret = NoteCaret(NoteStyleTarget.Title, current.id, start, end)
         val caretChanged = nextCaret != caret
         caret = nextCaret
+        activePanelId = null
         if (title == current.title) {
             if (caretChanged) schedulePresenceUpdate(isTyping = false)
             return
@@ -494,6 +604,10 @@ class NoteEditViewModel @Inject constructor(
 
     fun deleteForever() {
         if (noteId != null && noteId != newNote.id) {
+            panelUserMetaRepository.getByNote(noteId).forEach { meta ->
+                reminderScheduler.cancelPanelReminder(noteId, meta.panelId)
+            }
+            panelUserMetaRepository.deleteNoteMeta(noteId)
             noteRepository.deleteForever(noteId)
             note = null
         }
@@ -598,10 +712,15 @@ class NoteEditViewModel @Inject constructor(
     }
 
     fun addModelBox() {
-        val panel = NoteBlock.ModelBox(id = newNoteBlockId())
+        val existingCount = allBlocks.count { it is NoteBlock.ModelBox }
+        val panel = NoteBlock.ModelBox(
+            id = newNoteBlockId(),
+            name = "$DEFAULT_PANEL_NAME ${existingCount + 1}"
+        )
         insertAtCaret(panel, keepTrailingText = true)
         caret = NoteCaret(NoteStyleTarget.PanelTitle, panel.id, 0, 0)
         pendingPanelFocusId = panel.id
+        activePanelId = panel.id
         schedulePresenceUpdate(isTyping = false)
     }
 
@@ -609,6 +728,7 @@ class NoteEditViewModel @Inject constructor(
         val nextCaret = NoteCaret(NoteStyleTarget.Text, id, start, end)
         val caretChanged = nextCaret != caret
         caret = nextCaret
+        activePanelId = focusedPanelId()
         val current = allBlocks.filterIsInstance<NoteBlock.Text>().find { it.id == id } ?: return
         if (current.text == text) {
             if (caretChanged) schedulePresenceUpdate(isTyping = false)
@@ -629,6 +749,7 @@ class NoteEditViewModel @Inject constructor(
         val nextCaret = NoteCaret(NoteStyleTarget.Checkbox, id, start, end)
         val caretChanged = nextCaret != caret
         caret = nextCaret
+        activePanelId = focusedPanelId()
         val current = allBlocks.filterIsInstance<NoteBlock.Checkbox>().find { it.id == id } ?: return
         if (current.label == label) {
             if (caretChanged) schedulePresenceUpdate(isTyping = false)
@@ -643,6 +764,7 @@ class NoteEditViewModel @Inject constructor(
         val nextCaret = NoteCaret(NoteStyleTarget.PanelTitle, id, start, end)
         val caretChanged = nextCaret != caret
         caret = nextCaret
+        activePanelId = id
         val current = allBlocks.filterIsInstance<NoteBlock.ModelBox>().find { it.id == id } ?: return
         if (current.title == title) {
             if (caretChanged) schedulePresenceUpdate(isTyping = false)
@@ -771,6 +893,17 @@ class NoteEditViewModel @Inject constructor(
         if (noteId != null) {
             observeLocalNoteChanges(noteId)
             observeConnectivityForLiveSession(noteId)
+            observePanelUserMeta(noteId)
+        } else {
+            observePanelUserMeta(newNote.id)
+        }
+    }
+
+    private fun observePanelUserMeta(targetNoteId: String) {
+        viewModelScope.launch {
+            panelUserMetaRepository.observeByNote(targetNoteId).collect { metas ->
+                _panelUserMetaByPanelId.value = metas.associateBy { it.panelId }
+            }
         }
     }
 
@@ -836,6 +969,17 @@ class NoteEditViewModel @Inject constructor(
         )
         if (markLocalDirty && !applyingRemoteUpdate) {
             onLocalMutation()
+        }
+        val activeNoteId = note?.id
+        if (activeNoteId != null) {
+            val validPanelIds = nextBlocks.flattenBlocks()
+                .filterIsInstance<NoteBlock.ModelBox>()
+                .map { it.id }
+                .toSet()
+            val removedPanelIds = panelUserMetaRepository.pruneMissingPanels(activeNoteId, validPanelIds)
+            removedPanelIds.forEach { removedId ->
+                reminderScheduler.cancelPanelReminder(activeNoteId, removedId)
+            }
         }
     }
 
@@ -992,6 +1136,12 @@ class NoteEditViewModel @Inject constructor(
                                     noteRepository.insert(rescued)
                                 }
                                 hasLocalDirtyEdits = false
+                            }
+                            note?.id?.let { revokedNoteId ->
+                                panelUserMetaRepository.getByNote(revokedNoteId).forEach { meta ->
+                                    reminderScheduler.cancelPanelReminder(revokedNoteId, meta.panelId)
+                                }
+                                panelUserMetaRepository.deleteNoteMeta(revokedNoteId)
                             }
                             stopLiveSession()
                             _liveConnectionState.value = LiveConnectionState.REVOKED

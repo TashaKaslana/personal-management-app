@@ -2,6 +2,9 @@ package com.example.personal_management_app.ui.screen.note_screen
 
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -58,13 +61,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import com.example.personal_management_app.dtos.toCompose
 import com.example.personal_management_app.ui.components.tag.TagChip
+import com.example.personal_management_app.ui.components.note.NoteBlock
 import com.example.personal_management_app.ui.components.note.NoteCardActionsBottom
 import com.example.personal_management_app.ui.components.note.NoteCardActionsTop
 import com.example.personal_management_app.ui.components.note.NoteCardTextEditor
 import com.example.personal_management_app.ui.components.note.NoteCollaboratorSheet
+import com.example.personal_management_app.ui.components.note.NotePanelActionCallbacks
 import com.example.personal_management_app.ui.components.note.NoteRenderer
 import com.example.personal_management_app.ui.components.note.NoteThemedSurface
+import com.example.personal_management_app.ui.components.note.PanelTagPickerDialog
+import com.example.personal_management_app.ui.components.note.RenamePanelDialog
 import com.example.personal_management_app.ui.components.note.collaboratorCursorColor
+import com.example.personal_management_app.ui.components.note.extractPlainText
 import com.example.personal_management_app.ui.components.note.noteContentColor
 import com.example.personal_management_app.ui.components.reminder.ReminderPickerDialog
 import com.example.personal_management_app.ui.components.reminder.label
@@ -90,13 +98,50 @@ fun NoteEditScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val liveConnectionState by viewModel.liveConnectionState.collectAsStateWithLifecycle()
     val activeCollaborators by viewModel.activeCollaborators.collectAsStateWithLifecycle()
+    val panelUserMetaByPanelId by viewModel.panelUserMetaByPanelId.collectAsStateWithLifecycle()
     val liveAccessNotice = viewModel.liveAccessNotice
-    val readOnly = note?.archivedAt != null || note?.deletedAt != null || note?.isViewer == true
+    val isArchivedOrDeleted = note?.archivedAt != null || note?.deletedAt != null
+    val readOnly = isArchivedOrDeleted || note?.isViewer == true
+    val canEditPersonalPanelMeta = !isArchivedOrDeleted
     val tags by tagViewModel.tags.collectAsStateWithLifecycle()
     val tagColors = remember(tags) { tags.associate { it.name to it.color } }
     var showReminderDialog by remember { mutableStateOf(false) }
     var showDeleteForeverDialog by remember { mutableStateOf(false) }
     var showCollaboratorSheet by remember { mutableStateOf(false) }
+    var panelToRename by remember { mutableStateOf<NoteBlock.ModelBox?>(null) }
+    var panelForReminder by remember { mutableStateOf<NoteBlock.ModelBox?>(null) }
+    var panelForTags by remember { mutableStateOf<NoteBlock.ModelBox?>(null) }
+    var panelToDelete by remember { mutableStateOf<NoteBlock.ModelBox?>(null) }
+
+    val panelCallbacks = remember(viewModel, context) {
+        NotePanelActionCallbacks(
+            onSelectPanel = { panelId -> viewModel.selectPanel(panelId) },
+            onRequestRename = { panel -> panelToRename = panel },
+            onTogglePin = { panelId -> viewModel.togglePanelPinned(panelId) },
+            onRequestReminder = { panel -> panelForReminder = panel },
+            onToggleShowProgress = { panelId -> viewModel.togglePanelShowProgress(panelId) },
+            onToggleShowBorder = { panelId -> viewModel.togglePanelShowBorder(panelId) },
+            onRequestTagPicker = { panel -> panelForTags = panel },
+            onDuplicatePanel = { panelId ->
+                viewModel.duplicatePanel(panelId)
+                Toast.makeText(context, "Đã nhân bản bảng", Toast.LENGTH_SHORT).show()
+            },
+            onCopyPanelText = { panel ->
+                val text = panel.extractPlainText()
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText(panel.name, text))
+                Toast.makeText(context, "Đã sao chép nội dung bảng", Toast.LENGTH_SHORT).show()
+            },
+            onRequestDeletePanel = { panel ->
+                val hasMeta = panelUserMetaByPanelId[panel.id]?.reminder != null
+                if (panel.blocks.isEmpty() && panel.title.isBlank() && !hasMeta) {
+                    viewModel.deletePanel(panel.id)
+                } else {
+                    panelToDelete = panel
+                }
+            }
+        )
+    }
 
     LaunchedEffect(liveAccessNotice) {
         if (!liveAccessNotice.isNullOrBlank()) {
@@ -366,6 +411,13 @@ fun NoteEditScreen(
                             onModelTitleChange = viewModel::updateModelTitle,
                             pendingPanelFocusId = viewModel.pendingPanelFocusId,
                             focusedPanelId = viewModel.focusedPanelId(),
+                            activePanelId = viewModel.activePanelId,
+                            pendingScrollToPanelId = viewModel.pendingScrollToPanelId,
+                            onPendingScrollConsumed = viewModel::consumePendingScrollToPanel,
+                            panelUserMetaByPanelId = panelUserMetaByPanelId,
+                            tagColors = tagColors,
+                            canEditPersonalPanelMeta = canEditPersonalPanelMeta,
+                            panelCallbacks = panelCallbacks,
                             onPanelFocusConsumed = viewModel::consumePanelFocus,
                             readOnly = readOnly,
                             caretOverride = viewModel.caretOverride,
@@ -389,6 +441,65 @@ fun NoteEditScreen(
                         onClear = {
                             viewModel.clearReminder()
                             showReminderDialog = false
+                        }
+                    )
+                }
+
+                panelToRename?.let { targetPanel ->
+                    RenamePanelDialog(
+                        initialName = targetPanel.name,
+                        onDismiss = { panelToRename = null },
+                        onConfirm = { newName -> viewModel.renamePanel(targetPanel.id, newName) }
+                    )
+                }
+
+                panelForReminder?.let { targetPanel ->
+                    ReminderPickerDialog(
+                        initial = panelUserMetaByPanelId[targetPanel.id]?.reminder,
+                        onDismiss = { panelForReminder = null },
+                        onSave = { reminder ->
+                            viewModel.setPanelReminder(targetPanel.id, reminder)
+                            panelForReminder = null
+                            Toast.makeText(context, "Đã đặt lời nhắc cho bảng \"${targetPanel.name}\"", Toast.LENGTH_SHORT).show()
+                        },
+                        onClear = {
+                            viewModel.clearPanelReminder(targetPanel.id)
+                            panelForReminder = null
+                            Toast.makeText(context, "Đã xóa lời nhắc của bảng", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
+
+                panelForTags?.let { targetPanel ->
+                    val selectedPanelTags = panelUserMetaByPanelId[targetPanel.id]?.tags.orEmpty()
+                    PanelTagPickerDialog(
+                        panelName = targetPanel.name,
+                        allTags = tags,
+                        selectedTags = selectedPanelTags,
+                        onToggleTag = { tagName -> viewModel.togglePanelTag(targetPanel.id, tagName) },
+                        onDismiss = { panelForTags = null }
+                    )
+                }
+
+                panelToDelete?.let { targetPanel ->
+                    AlertDialog(
+                        onDismissRequest = { panelToDelete = null },
+                        title = { Text("Xóa bảng \"${targetPanel.name}\"?") },
+                        text = { Text("Toàn bộ nội dung bên trong bảng này sẽ bị xóa khỏi ghi chú.") },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    viewModel.deletePanel(targetPanel.id)
+                                    panelToDelete = null
+                                }
+                            ) {
+                                Text("Xóa", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { panelToDelete = null }) {
+                                Text("Hủy")
+                            }
                         }
                     )
                 }

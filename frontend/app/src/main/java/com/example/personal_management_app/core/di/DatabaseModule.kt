@@ -10,6 +10,7 @@ import com.example.personal_management_app.data.local.dao.FeedbackDao
 import com.example.personal_management_app.data.local.dao.LocalMediaDao
 import com.example.personal_management_app.data.local.dao.NoteDao
 import com.example.personal_management_app.data.local.dao.NotificationDao
+import com.example.personal_management_app.data.local.dao.PanelUserMetaDao
 import com.example.personal_management_app.data.local.dao.TagDao
 import com.example.personal_management_app.data.local.dao.UserDao
 import com.example.personal_management_app.data.local.sync.SyncQueueDao
@@ -89,6 +90,26 @@ object DatabaseModule {
         }
     }
 
+    val MIGRATION_10_11 = object : Migration(10, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS panel_user_meta (
+                    userId TEXT NOT NULL,
+                    noteId TEXT NOT NULL,
+                    panelId TEXT NOT NULL,
+                    tags TEXT NOT NULL,
+                    reminder TEXT,
+                    updatedAt INTEGER NOT NULL,
+                    PRIMARY KEY(userId, noteId, panelId)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_panel_user_meta_userId_noteId ON panel_user_meta (userId, noteId)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_panel_user_meta_userId ON panel_user_meta (userId)")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideAppDatabase(
@@ -101,7 +122,7 @@ object DatabaseModule {
         )
             .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
             .allowMainThreadQueries()
-            .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+            .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
             .fallbackToDestructiveMigration()
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
@@ -149,4 +170,7 @@ object DatabaseModule {
 
     @Provides
     fun provideNotificationDao(database: AppDatabase): NotificationDao = database.notificationDao()
+
+    @Provides
+    fun providePanelUserMetaDao(database: AppDatabase): PanelUserMetaDao = database.panelUserMetaDao()
 }

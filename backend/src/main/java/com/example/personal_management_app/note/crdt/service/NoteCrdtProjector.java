@@ -59,6 +59,10 @@ public class NoteCrdtProjector {
     public static final String KEY_URI = "uri";
     public static final String KEY_DURATION_MS = "durationMs";
     public static final String KEY_PANEL_TYPE = "panelType";
+    public static final String KEY_PANEL_NAME = "panelName";
+    public static final String KEY_SHOW_BORDER = "showBorder";
+    public static final String KEY_PINNED = "pinned";
+    public static final String KEY_SHOW_PROGRESS = "showProgress";
 
     // Block type discriminators
     public static final String TYPE_TEXT = "Text";
@@ -75,6 +79,7 @@ public class NoteCrdtProjector {
     public static final String DEFAULT_BACKGROUND_COLOR = "white";
     public static final String DEFAULT_HEADING = "Normal";
     public static final String DEFAULT_PANEL_TYPE = "Inherit";
+    public static final String DEFAULT_PANEL_NAME = "Panel";
 
     private final JsonMapper jsonMapper;
     private final NoteSearchTextExtractor searchTextExtractor;
@@ -194,6 +199,7 @@ public class NoteCrdtProjector {
                 tx.set(blockObj, KEY_TITLE, nonNull(stringField(node, "title")));
             }
             case TYPE_MODEL_BOX -> {
+                tx.set(blockObj, KEY_PANEL_NAME, nonBlankOrDefault(stringField(node, "name"), DEFAULT_PANEL_NAME));
                 ObjectId textObj = tx.set(blockObj, KEY_TEXT, ObjectType.TEXT);
                 writeTextAndSpans(tx, textObj, nonNull(stringField(node, "title")), node.get("titleSpans"));
                 tx.set(blockObj, KEY_HEADING, nonBlankOrDefault(stringField(node, "titleHeading"), DEFAULT_HEADING));
@@ -204,6 +210,9 @@ public class NoteCrdtProjector {
                 } else {
                     tx.setNull(blockObj, KEY_BACKGROUND_COLOR);
                 }
+                tx.set(blockObj, KEY_SHOW_BORDER, boolField(node, "showBorder", true));
+                tx.set(blockObj, KEY_PINNED, boolField(node, "pinned", false));
+                tx.set(blockObj, KEY_SHOW_PROGRESS, boolField(node, "showProgress", false));
                 ObjectId nestedListObj = tx.set(blockObj, KEY_BLOCKS, ObjectType.LIST);
                 JsonNode nested = node.get("blocks");
                 if (nested != null && nested.isArray()) {
@@ -299,6 +308,7 @@ public class NoteCrdtProjector {
             }
             case TYPE_MODEL_BOX -> {
                 TextAndSpans ts = readTextAndSpans(read, blockObj, KEY_TEXT);
+                node.put("name", nonBlankOrDefault(readString(read, blockObj, KEY_PANEL_NAME, DEFAULT_PANEL_NAME), DEFAULT_PANEL_NAME));
                 node.put("title", ts.text());
                 node.put("titleHeading", readString(read, blockObj, KEY_HEADING, DEFAULT_HEADING));
                 node.set("titleSpans", ts.spansArray());
@@ -309,6 +319,9 @@ public class NoteCrdtProjector {
                 } else {
                     node.putNull("backgroundColor");
                 }
+                node.put("showBorder", readBoolean(read, blockObj, KEY_SHOW_BORDER, true));
+                node.put("pinned", readBoolean(read, blockObj, KEY_PINNED, false));
+                node.put("showProgress", readBoolean(read, blockObj, KEY_SHOW_PROGRESS, false));
                 node.set("blocks", readBlocksToJson(read, blockObj, KEY_BLOCKS));
             }
             default -> {
