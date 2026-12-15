@@ -62,6 +62,7 @@ import com.example.personal_management_app.ui.components.note.NoteCardActionsTop
 import com.example.personal_management_app.ui.components.note.NoteCardTextEditor
 import com.example.personal_management_app.ui.components.note.NoteCollaboratorSheet
 import com.example.personal_management_app.ui.components.note.NoteRenderer
+import com.example.personal_management_app.ui.components.note.NoteThemeDialog
 import com.example.personal_management_app.ui.components.note.NoteThemedSurface
 import com.example.personal_management_app.ui.components.note.noteContentColor
 import com.example.personal_management_app.ui.components.reminder.ReminderPickerDialog
@@ -95,6 +96,7 @@ fun NoteEditScreen(
     var showReminderDialog by remember { mutableStateOf(false) }
     var showDeleteForeverDialog by remember { mutableStateOf(false) }
     var showCollaboratorSheet by remember { mutableStateOf(false) }
+    var colorPickerPanelId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(liveAccessNotice) {
         if (!liveAccessNotice.isNullOrBlank()) {
@@ -367,10 +369,56 @@ fun NoteEditScreen(
                             onCompositionChanged = viewModel::onFieldCompositionChanged,
                             audioPlaybackState = audioPlaybackState,
                             onToggleAudio = viewModel::toggleAudio,
-                            onSeekAudio = viewModel::seekAudio
+                            onSeekAudio = viewModel::seekAudio,
+                            onPanelChangeType = { panelId, newType ->
+                                viewModel.updatePanelType(panelId, newType)
+                            },
+                            onPanelChangeColorClick = { panelId ->
+                                colorPickerPanelId = panelId
+                            },
+                            onPanelResetBackground = { panelId ->
+                                viewModel.updatePanelBackground(panelId, null)
+                            },
+                            onPanelToggleReaction = { panelId, emoji ->
+                                viewModel.togglePanelReaction(panelId, emoji)
+                            },
+                            onPanelTogglePin = { panelId ->
+                                viewModel.togglePanelPin(panelId)
+                            },
+                            onPanelReminderClick = {
+                                showReminderDialog = true
+                            },
+                            onPanelDuplicate = { panelId ->
+                                viewModel.duplicatePanel(panelId)
+                            },
+                            onPanelMoveUp = { panelId ->
+                                viewModel.movePanel(panelId, -1)
+                            },
+                            onPanelMoveDown = { panelId ->
+                                viewModel.movePanel(panelId, +1)
+                            },
+                            onPanelDelete = { panelId ->
+                                viewModel.deletePanel(panelId)
+                            }
                         )
                     }
                 )
+
+                colorPickerPanelId?.let { targetPanelId ->
+                    NoteThemeDialog(
+                        selected = viewModel.panelBackground(targetPanelId).orEmpty(),
+                        onSelect = { hexColor ->
+                            viewModel.updatePanelBackground(targetPanelId, hexColor)
+                        },
+                        onPickImage = { uri ->
+                            viewModel.updatePanelBackgroundImageFromUri(targetPanelId, uri)
+                        },
+                        onInherit = {
+                            viewModel.updatePanelBackground(targetPanelId, null)
+                        },
+                        onDismiss = { colorPickerPanelId = null }
+                    )
+                }
 
                 if (showReminderDialog) {
                     ReminderPickerDialog(

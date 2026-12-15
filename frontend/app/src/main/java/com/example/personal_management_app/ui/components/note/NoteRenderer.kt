@@ -58,7 +58,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -337,6 +336,7 @@ private fun NoteBlocksPreview(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NotePanelPreview(
     block: NoteBlock.ModelBox,
@@ -358,14 +358,15 @@ private fun NotePanelPreview(
         color = innerColor,
         fontStyle = if (block.type == NotePanelType.Quote) FontStyle.Italic else textStyle.fontStyle
     )
+    val hasChrome = !transparent || block.pinned || block.reactions.isNotEmpty()
 
     Column(
         verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .background(containerColor)
+            .background(containerColor, RoundedCornerShape(10.dp))
             .then(
-                if (transparent) {
+                if (!hasChrome) {
                     Modifier
                 } else {
                     Modifier.border(
@@ -375,8 +376,26 @@ private fun NotePanelPreview(
                     )
                 }
             )
-            .padding(if (transparent) 0.dp else 8.dp)
+            .padding(if (!hasChrome) 0.dp else 8.dp)
     ) {
+        if (block.pinned) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Bookmark,
+                    contentDescription = "Đã đánh dấu",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(11.dp)
+                )
+                Text(
+                    text = "Đã đánh dấu",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
         if (block.title.isNotBlank()) {
             Text(
                 text = buildStyledText(
@@ -392,13 +411,26 @@ private fun NotePanelPreview(
         if (depth < 1) {
             NoteBlocksPreview(block.blocks, innerStyle, maxBlocks = 2, depth = depth + 1)
         }
+        if (block.reactions.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                block.reactions.forEach { emoji ->
+                    Text(
+                        text = emoji,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
     }
 }
 
 /**
-- Draws one level of blocks. A panel calls this again with its own children.
-- Callbacks stay the same at every depth; the ViewModel finds the block by id.
-- [parentBackground] is what a panel inherits when its own background is null.
+ * Draws one level of blocks. A panel calls this again with its own children.
+ * Callbacks stay the same at every depth; the ViewModel finds the block by id.
+ * [parentBackground] is what a panel inherits when its own background is null.
  */
 @Composable
 fun NoteRenderer(
@@ -624,22 +656,8 @@ private fun NotePanel(
     var showMoreMenu by remember { mutableStateOf(false) }
     var showEmojiPickerDialog by remember { mutableStateOf(false) }
 
-    val localReactions = remember(block.id, block.reactions) {
-        mutableStateListOf<String>().apply { addAll(block.reactions) }
-    }
-    var localPinned by remember(block.id, block.pinned) { mutableStateOf(block.pinned) }
-
     val quickEmojis = listOf("💯", "👍", "👎", "❤️")
     val allEmojis = listOf("💯", "👍", "👎", "❤️", "🔥", "⭐", "✅", "💡", "📌", "🎉", "⚠️", "❓")
-
-    fun handleReactionClick(emoji: String) {
-        if (localReactions.contains(emoji)) {
-            localReactions.remove(emoji)
-        } else {
-            localReactions.add(emoji)
-        }
-        onToggleReaction(emoji)
-    }
 
     fun copyPanelContent() {
         val lines = buildList {
@@ -667,7 +685,7 @@ private fun NotePanel(
     }
 
     Box(modifier = Modifier.fillMaxWidth()) {
-        // 1. Khung Panel giữ nguyên kích thước & padding cố định, không bao giờ bị đẩy xuống
+        // 1. Khung Panel giữ nguyên kích thước & padding cố định
         NoteThemedSurface(
             background = block.effectiveBackground(parentBackground),
             shape = RoundedCornerShape(if (decorated) 12.dp else 8.dp),
@@ -698,9 +716,9 @@ private fun NotePanel(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .padding(if (decorated || focused || localReactions.isNotEmpty()) 10.dp else 0.dp)
+                        .padding(if (decorated || focused || block.reactions.isNotEmpty() || block.pinned) 10.dp else 0.dp)
                 ) {
-                    if (localPinned) {
+                    if (block.pinned) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -736,13 +754,13 @@ private fun NotePanel(
 
                     content(panelStyle)
 
-                    if (localReactions.isNotEmpty()) {
+                    if (block.reactions.isNotEmpty()) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.padding(top = 4.dp)
                         ) {
-                            localReactions.forEach { emoji ->
+                            block.reactions.forEach { emoji ->
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
@@ -753,7 +771,7 @@ private fun NotePanel(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable(enabled = !readOnly) {
-                                            handleReactionClick(emoji)
+                                            onToggleReaction(emoji)
                                         }
                                 ) {
                                     Text(
@@ -786,7 +804,7 @@ private fun NotePanel(
             }
         }
 
-        // 2. Popup thanh hành động bay lơ lửng PHÍA TRÊN đường viền khung Panel (không chiếm diện tích layout)
+        // 2. Popup thanh hành động bay lơ lửng PHÍA TRÊN đường viền khung Panel
         if (focused) {
             val popupOffset = with(density) {
                 IntOffset(
@@ -878,7 +896,7 @@ private fun NotePanel(
                                         .padding(horizontal = 8.dp, vertical = 6.dp)
                                 ) {
                                     quickEmojis.forEach { emoji ->
-                                        val isSelected = localReactions.contains(emoji)
+                                        val isSelected = block.reactions.contains(emoji)
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
                                             color = if (isSelected) {
@@ -891,7 +909,7 @@ private fun NotePanel(
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .clickable {
                                                     showMoreMenu = false
-                                                    handleReactionClick(emoji)
+                                                    onToggleReaction(emoji)
                                                 }
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
@@ -974,22 +992,22 @@ private fun NotePanel(
 
                                 DropdownMenuItem(
                                     text = {
-                                        Text(if (localPinned) "Bỏ Đánh Dấu Panel" else "Đánh Dấu Panel")
+                                        Text(if (block.pinned) "Bỏ Đánh Dấu Panel" else "Đánh Dấu Panel")
                                     },
                                     leadingIcon = {
                                         Icon(
-                                            if (localPinned) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                            if (block.pinned) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     },
                                     onClick = {
                                         showMoreMenu = false
-                                        localPinned = !localPinned
+                                        val nextPinned = !block.pinned
                                         onTogglePin()
                                         Toast.makeText(
                                             context,
-                                            if (localPinned) "Đã đánh dấu panel" else "Đã bỏ đánh dấu",
+                                            if (nextPinned) "Đã đánh dấu panel" else "Đã bỏ đánh dấu",
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     }
@@ -1125,7 +1143,7 @@ private fun NotePanel(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     allEmojis.forEach { emoji ->
-                        val selected = localReactions.contains(emoji)
+                        val selected = block.reactions.contains(emoji)
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = if (selected) {
@@ -1142,7 +1160,7 @@ private fun NotePanel(
                                 .size(44.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable {
-                                    handleReactionClick(emoji)
+                                    onToggleReaction(emoji)
                                     showEmojiPickerDialog = false
                                 }
                         ) {
@@ -1327,8 +1345,8 @@ internal fun formatAudioDuration(durationMs: Long): String {
 }
 
 /**
-- Extracts clean, human-readable plain text from rich-text JSON content.
-- Used for notifications, previews, and search indexing without showing raw JSON blocks.
+ * Extracts clean, human-readable plain text from rich-text JSON content.
+ * Used for notifications, previews, and search indexing without showing raw JSON blocks.
  */
 fun getNotePlainText(content: String): String {
     if (content.isBlank()) return ""

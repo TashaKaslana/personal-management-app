@@ -464,7 +464,7 @@ class NoteEditViewModel @Inject constructor(
         }
         val baseEntity = mapper.toEntity(note) ?: return
         val entity = baseEntity.copy(crdtState = ensureCrdtEngine()?.save())
-        if (noteId == null && entity.title == newNote.title && entity.content == newNote.content) return
+        if (noteId == null && entity.title == newNote.title && entity.content == newNote.content && !hasLocalDirtyEdits) return
         autoSaveJob?.cancel()
         noteRepository.saveDraft(entity, noteId == null)
         hasLocalDirtyEdits = false
@@ -638,6 +638,36 @@ class NoteEditViewModel @Inject constructor(
     fun updatePanelBackground(id: String, background: String?) {
         val engine = ensureCrdtEngine() ?: return
         val res = engine.updatePanelBackground(id, background)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
+    }
+
+    fun togglePanelReaction(id: String, emoji: String) {
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.togglePanelReaction(id, emoji)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
+    }
+
+    fun togglePanelPin(id: String) {
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.togglePanelPin(id)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
+    }
+
+    fun duplicatePanel(id: String) {
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.duplicatePanel(id)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
+    }
+
+    fun movePanel(id: String, delta: Int) {
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.movePanel(id, delta)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
+    }
+
+    fun deletePanel(id: String) {
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.deleteBlock(id)
         applyCrdtProjection(res.projection, markLocalDirty = true)
     }
 
@@ -828,6 +858,49 @@ class NoteEditViewModel @Inject constructor(
         }
     }
 
+    private fun preserveLocalPanelMetadata(
+        incomingContent: String,
+        localBlocks: List<NoteBlock>
+    ): String {
+        val localPanelsById = localBlocks.flattenBlocks()
+            .filterIsInstance<NoteBlock.ModelBox>()
+            .associateBy { it.id }
+        if (localPanelsById.isEmpty()) return incomingContent
+
+        val incomingBlocks = loadNoteContent(incomingContent)
+        val incomingSpans = loadTitleSpans(incomingContent)
+        var changed = false
+
+        fun mergeList(list: List<NoteBlock>): List<NoteBlock> = list.map { block ->
+            if (block is NoteBlock.ModelBox) {
+                val localMatch = localPanelsById[block.id]
+                val mergedChildren = mergeList(block.blocks)
+                val mergedReactions = if (block.reactions.isEmpty() && localMatch != null && localMatch.reactions.isNotEmpty()) {
+                    changed = true
+                    localMatch.reactions
+                } else {
+                    block.reactions
+                }
+                val mergedPinned = if (!block.pinned && localMatch?.pinned == true) {
+                    changed = true
+                    true
+                } else {
+                    block.pinned
+                }
+                block.copy(
+                    reactions = mergedReactions,
+                    pinned = mergedPinned,
+                    blocks = mergedChildren
+                )
+            } else {
+                block
+            }
+        }
+
+        val merged = mergeList(incomingBlocks)
+        return if (changed) saveNoteContent(merged, incomingSpans) else incomingContent
+    }
+
     private fun observeLocalNoteChanges(id: String) {
         viewModelScope.launch {
             noteRepository.observeById(id).collect { entity ->
@@ -835,12 +908,14 @@ class NoteEditViewModel @Inject constructor(
                 currentServerVersion = entity.serverVersion
                 if (!hasLocalDirtyEdits) {
                     val incoming = mapper.toEditDto(entity) ?: return@collect
+                    val preservedContent = preserveLocalPanelMetadata(incoming.content, blocks)
+                    val mergedIncoming = incoming.copy(content = preservedContent)
                     applyingRemoteUpdate = true
                     try {
-                        note = incoming
-                        titleSpans = loadTitleSpans(incoming.content)
-                        blocks = loadNoteContent(incoming.content)
-                        refreshCrdtEngineFromEntity(entity)
+                        note = mergedIncoming
+                        titleSpans = loadTitleSpans(mergedIncoming.content)
+                        blocks = loadNoteContent(mergedIncoming.content)
+                        refreshCrdtEngineFromEntity(entity.copy(content = preservedContent))
                     } finally {
                         applyingRemoteUpdate = false
                     }
