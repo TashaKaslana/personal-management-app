@@ -1,5 +1,6 @@
 package com.example.personal_management_app.viewmodel
 
+import android.net.Uri
 import javax.inject.Inject
 
 import androidx.compose.runtime.getValue
@@ -16,6 +17,7 @@ import com.example.personal_management_app.data.crdt.NoteCrdtEditorEngine
 import com.example.personal_management_app.data.crdt.NoteCrdtProjection
 import com.example.personal_management_app.data.entities.NoteEntity
 import com.example.personal_management_app.data.entities.NoteReminder
+import com.example.personal_management_app.data.local.entities.MediaScopeValues
 import com.example.personal_management_app.data.local.sync.SyncDomain
 import com.example.personal_management_app.data.mapper.NoteMapper
 import com.example.personal_management_app.data.realtime.AblyLiveNoteSessionFactory
@@ -28,6 +30,7 @@ import com.example.personal_management_app.data.realtime.LiveConnectionState
 import com.example.personal_management_app.data.realtime.LiveNoteSession
 import com.example.personal_management_app.data.realtime.MAX_ABLY_CRDT_DELTA_BASE64_CHARS
 import com.example.personal_management_app.data.remote.CollaboratorDto
+import com.example.personal_management_app.data.repositories.MediaRepository
 import com.example.personal_management_app.data.repositories.NoteCollaboratorRepository
 import com.example.personal_management_app.data.repositories.NoteRepository
 import com.example.personal_management_app.data.sync.NoteConflictResolver
@@ -49,6 +52,7 @@ import com.example.personal_management_app.ui.components.note.NoteInlineStyle
 import com.example.personal_management_app.ui.components.note.NotePanelType
 import com.example.personal_management_app.ui.components.note.NoteStyleTarget
 import com.example.personal_management_app.ui.components.note.containsBlock
+import com.example.personal_management_app.ui.components.note.encodeNoteImageTheme
 import com.example.personal_management_app.ui.components.note.flattenBlocks
 import com.example.personal_management_app.ui.components.note.loadNoteContent
 import com.example.personal_management_app.ui.components.note.loadTitleSpans
@@ -66,6 +70,7 @@ import java.util.UUID
 class NoteEditViewModel @Inject constructor(
     private val mapper: NoteMapper,
     private val noteRepository: NoteRepository,
+    private val mediaRepository: MediaRepository,
     private val collaboratorRepository: NoteCollaboratorRepository,
     private val liveSessionFactory: AblyLiveNoteSessionFactory,
     private val sessionManager: SessionManager,
@@ -217,6 +222,15 @@ class NoteEditViewModel @Inject constructor(
         if (noteId != null) mapper.toEditDto(noteRepository.get(noteId)) else newNote
     )
         private set
+
+    init {
+        val opened = note
+        if (noteId != null && opened != null) {
+            viewModelScope.launch {
+                mediaRepository.prefetchNoteMedia(opened.backgroundColor, opened.content)
+            }
+        }
+    }
 
     var blocks by mutableStateOf(loadNoteContent(note?.content.orEmpty()))
         private set
@@ -502,6 +516,36 @@ class NoteEditViewModel @Inject constructor(
     fun addImage(uri: String) {
         if (uri.isBlank()) return
         insertAtCaret(NoteBlock.Image(id = newNoteBlockId(), uri = uri), keepTrailingText = true)
+    }
+
+    fun addImageFromUri(uri: Uri) {
+        val targetNoteId = note?.id ?: newNote.id
+        viewModelScope.launch {
+            val mediaRef = mediaRepository.stageImage(uri, MediaScopeValues.NOTE_IMAGE, targetNoteId)
+            if (mediaRef != null) {
+                addImage(mediaRef)
+            }
+        }
+    }
+
+    fun updateBackgroundImageFromUri(uri: Uri) {
+        val targetNoteId = note?.id ?: newNote.id
+        viewModelScope.launch {
+            val mediaRef = mediaRepository.stageImage(uri, MediaScopeValues.NOTE_THEME, targetNoteId)
+            if (mediaRef != null) {
+                updateBackground(encodeNoteImageTheme(mediaRef))
+            }
+        }
+    }
+
+    fun updatePanelBackgroundImageFromUri(panelId: String, uri: Uri) {
+        val targetNoteId = note?.id ?: newNote.id
+        viewModelScope.launch {
+            val mediaRef = mediaRepository.stageImage(uri, MediaScopeValues.NOTE_THEME, targetNoteId)
+            if (mediaRef != null) {
+                updatePanelBackground(panelId, encodeNoteImageTheme(mediaRef))
+            }
+        }
     }
 
     fun addModelBox() {

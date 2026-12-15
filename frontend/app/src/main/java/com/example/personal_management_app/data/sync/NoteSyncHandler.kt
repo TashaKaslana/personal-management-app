@@ -5,6 +5,7 @@ import com.example.personal_management_app.data.entities.NoteEntity
 import com.example.personal_management_app.data.entities.NoteReminder
 import com.example.personal_management_app.data.entities.ReminderRepeat
 import com.example.personal_management_app.data.local.AppDatabase
+import com.example.personal_management_app.data.local.entities.MediaScopeValues
 import com.example.personal_management_app.data.local.sync.SyncDomain
 import com.example.personal_management_app.data.local.sync.SyncOperation
 import com.example.personal_management_app.data.local.sync.SyncQueueCoalescer
@@ -20,26 +21,33 @@ import com.example.personal_management_app.data.remote.SetArchiveStatusRequest
 import com.example.personal_management_app.data.remote.SetNoteTagsRequest
 import com.example.personal_management_app.data.remote.SetPinStatusRequest
 import com.example.personal_management_app.data.remote.SetReminderRequest
+import com.example.personal_management_app.data.repositories.MediaRepository
 import com.example.personal_management_app.data.repositories.checkSuccess
 import com.example.personal_management_app.data.repositories.payload
 import com.example.personal_management_app.dtos.NoteTextStyle
+import com.example.personal_management_app.ui.components.note.NoteBlock
 import com.example.personal_management_app.ui.components.note.NoteContentDocument
+import com.example.personal_management_app.ui.components.note.encodeNoteImageTheme
 import com.example.personal_management_app.ui.components.note.loadNoteContent
 import com.example.personal_management_app.ui.components.note.loadTitleSpans
 import com.example.personal_management_app.ui.components.note.saveNoteContent
+import com.example.personal_management_app.ui.components.note.toNoteImageUri
 import com.example.personal_management_app.ui.screen.reminder.ReminderScheduler
 import kotlinx.serialization.json.Json
 import retrofit2.Response
+import java.io.File
 import java.time.Instant
 import java.util.Base64
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 
 @Singleton
 class NoteSyncHandler @Inject constructor(
     private val db: AppDatabase,
     private val api: BackendApi,
-    private val scheduler: ReminderScheduler
+    private val scheduler: ReminderScheduler,
+    private val mediaRepositoryProvider: Provider<MediaRepository>
 ) : DomainSyncHandler {
 
     override val domain: SyncDomain = SyncDomain.NOTE
@@ -121,8 +129,9 @@ class NoteSyncHandler @Inject constructor(
     }
 
     private suspend fun pushCreate(userId: String, task: SyncQueueEntity): SyncTaskResult {
-        val local = noteDao.getNoteById(task.entityId)?.takeIf { it.userId == userId }
+        val rawLocal = noteDao.getNoteById(task.entityId)?.takeIf { it.userId == userId }
             ?: return SyncTaskResult.Success
+        val local = migrateLegacyLocalMedia(rawLocal)
 
         val body = CreateNoteRequest(
             id = local.id,
@@ -179,14 +188,115 @@ class NoteSyncHandler @Inject constructor(
     }
 
     private suspend fun pushUpdate(userId: String, task: SyncQueueEntity): SyncTaskResult {
-        val local = noteDao.getNoteById(task.entityId)?.takeIf { it.userId == userId }
+        val rawLocal = noteDao.getNoteById(task.entityId)?.takeIf { it.userId == userId }
             ?: return SyncTaskResult.Success
+        val local = migrateLegacyLocalMedia(rawLocal)
 
         if (local.serverVersion == null) {
             return pushCreate(userId, task)
         }
 
         return pushCrdtUpdate(userId, local)
+    }
+
+    /**
+     * Best-effort migration for legacy notes that still reference device-local file paths
+     * (`/data/...` or `file://...`) in `backgroundColor` or `NoteBlock.Image`.
+     * Stages existing local files into [MediaRepository] and rewrites them to `media://<uuid>`
+     * so they upload to R2 and render across devices/collaborators.
+     */
+    private suspend fun migrateLegacyLocalMedia(note: NoteEntity): NoteEntity {
+        val mediaRepo = mediaRepositoryProvider.get()
+        var changed = false
+
+        var updatedBg = note.backgroundColor
+        val bgImageUri = updatedBg.toNoteImageUri()
+        if (bgImageUri != null && isLegacyLocalFilePath(bgImageUri)) {
+            val file = resolveLegacyFile(bgImageUri)
+            if (file != null) {
+                val ref = mediaRepo.stageExistingFile(file, MediaScopeValues.NOTE_THEME, note.id)
+                if (ref != null) {
+                    updatedBg = encodeNoteImageTheme(ref)
+                    changed = true
+                }
+            }
+        }
+
+        val blocks = loadNoteContent(note.content)
+        val titleSpans = loadTitleSpans(note.content)
+        var blocksChanged = false
+
+        suspend fun rewriteBlocks(list: List<NoteBlock>): List<NoteBlock> {
+            return list.map { block ->
+                when (block) {
+                    is NoteBlock.Image -> {
+                        if (isLegacyLocalFilePath(block.uri)) {
+                            val file = resolveLegacyFile(block.uri)
+                            val ref = file?.let {
+                                mediaRepo.stageExistingFile(it, MediaScopeValues.NOTE_IMAGE, note.id)
+                            }
+                            if (ref != null) {
+                                blocksChanged = true
+                                block.copy(uri = ref)
+                            } else {
+                                block
+                            }
+                        } else {
+                            block
+                        }
+                    }
+                    is NoteBlock.ModelBox -> {
+                        var panelBg = block.backgroundColor
+                        val panelImageUri = panelBg?.toNoteImageUri()
+                        if (panelImageUri != null && isLegacyLocalFilePath(panelImageUri)) {
+                            val file = resolveLegacyFile(panelImageUri)
+                            val ref = file?.let {
+                                mediaRepo.stageExistingFile(it, MediaScopeValues.NOTE_THEME, note.id)
+                            }
+                            if (ref != null) {
+                                panelBg = encodeNoteImageTheme(ref)
+                                blocksChanged = true
+                            }
+                        }
+                        val rewrittenChildren = rewriteBlocks(block.blocks)
+                        if (panelBg != block.backgroundColor || rewrittenChildren !== block.blocks) {
+                            block.copy(backgroundColor = panelBg, blocks = rewrittenChildren)
+                        } else {
+                            block
+                        }
+                    }
+                    else -> block
+                }
+            }
+        }
+
+        val updatedBlocks = rewriteBlocks(blocks)
+        val updatedContent = if (blocksChanged) {
+            changed = true
+            saveNoteContent(updatedBlocks, titleSpans)
+        } else {
+            note.content
+        }
+
+        if (!changed) return note
+
+        val migrated = note.copy(
+            backgroundColor = updatedBg,
+            content = updatedContent,
+            crdtState = null
+        )
+        noteDao.insertNote(migrated)
+        return migrated
+    }
+
+    private fun isLegacyLocalFilePath(uri: String): Boolean {
+        return uri.startsWith("/") || uri.startsWith("file://")
+    }
+
+    private fun resolveLegacyFile(uri: String): File? {
+        val path = uri.removePrefix("file://")
+        val file = File(path)
+        return if (file.exists() && file.length() > 0L) file else null
     }
 
     /**
