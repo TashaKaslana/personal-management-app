@@ -113,7 +113,7 @@ fun NoteCardTextEditor(
                 bodyContent()
                 // Keep a full viewport of scrollable space after the final note block,
                 // matching Keep's long blank area before the bottom actions.
-                Spacer(modifier = Modifier.fillMaxWidth().height(bodyMinHeight / 3))
+                Spacer(modifier = Modifier.fillMaxWidth().height(bodyMinHeight / 10))
             }
         } else {
             BasicTextField(
