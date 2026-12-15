@@ -53,4 +53,5 @@ class BackendApi @Inject constructor(private val sessionManager: SessionManager)
     val permission: PermissionApi = retrofit.create(PermissionApi::class.java)
     val role: RoleApi = retrofit.create(RoleApi::class.java)
     val rolePermission: RolePermissionApi = retrofit.create(RolePermissionApi::class.java)
+    val feedback: FeedbackApi = retrofit.create(FeedbackApi::class.java)
 }
