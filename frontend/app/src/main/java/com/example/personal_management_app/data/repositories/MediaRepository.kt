@@ -128,6 +128,52 @@ class MediaRepository @Inject constructor(
     }
 
     /**
+     * Stages a recorded or picked audio file into `filesDir/media_cache/` and enqueues it
+     * for R2 upload under [MediaScopeValues.NOTE_AUDIO].
+     */
+    suspend fun stageAudioFile(
+        sourceFile: File,
+        noteId: String? = null,
+        mimeType: String = "audio/mp4"
+    ): String? = stageExistingFile(
+        sourceFile = sourceFile,
+        scope = MediaScopeValues.NOTE_AUDIO,
+        noteId = noteId,
+        mimeType = mimeType
+    )
+
+    /**
+     * Resolves a streaming-ready [Uri] for audio playback WITHOUT downloading the full file:
+     * - Returns a local `file://` URI immediately if already cached on disk (uploader / offline).
+     * - Otherwise returns a short-lived Cloudflare R2 presigned GET `https://` URI so Media3
+     *   ExoPlayer can stream directly via HTTP Range requests.
+     */
+    suspend fun resolvePlaybackUri(uriOrRef: String?): Uri? = withContext(Dispatchers.IO) {
+        if (uriOrRef.isNullOrBlank()) return@withContext null
+
+        val mediaId = MediaRef.extractMediaId(uriOrRef)
+        if (mediaId == null) {
+            if (uriOrRef.startsWith("http://", ignoreCase = true) ||
+                uriOrRef.startsWith("https://", ignoreCase = true) ||
+                uriOrRef.startsWith("content://", ignoreCase = true)
+            ) {
+                return@withContext Uri.parse(uriOrRef)
+            }
+            val path = uriOrRef.removePrefix("file://")
+            val file = File(path)
+            return@withContext if (file.exists() && file.length() > 0L) Uri.fromFile(file) else null
+        }
+
+        findCachedFile(mediaId)?.let { cached ->
+            return@withContext Uri.fromFile(cached)
+        }
+
+        val presigned = getValidPrefetched(mediaId) ?: fetchPresignedDownloadWithRetry(mediaId)
+            ?: return@withContext null
+        Uri.parse(presigned.downloadUrl)
+    }
+
+    /**
      * Batch-prefetches presigned download URLs for all `media://<id>` references in a note
      * that are not yet cached on disk.
      */

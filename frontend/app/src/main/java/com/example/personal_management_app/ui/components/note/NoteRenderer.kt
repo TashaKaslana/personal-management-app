@@ -13,16 +13,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
 import com.example.personal_management_app.data.crdt.NoteCaretOverride
+import com.example.personal_management_app.data.media.AudioPlaybackState
 import com.example.personal_management_app.utils.toComposeColor
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -91,6 +100,15 @@ sealed class NoteBlock {
     data class Image(
         override val id: String,
         val uri: String
+    ) : NoteBlock()
+
+    @Serializable
+    @SerialName("Audio")
+    data class Audio(
+        override val id: String,
+        val uri: String,
+        val durationMs: Long = 0L,
+        val title: String = ""
     ) : NoteBlock()
 
     @Serializable
@@ -259,6 +277,24 @@ private fun NoteBlocksPreview(
                 maxHeight = 96.dp
             )
 
+            is NoteBlock.Audio -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.GraphicEq,
+                    contentDescription = null,
+                    tint = textStyle.color,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = block.title.ifBlank { "Âm thanh (${formatAudioDuration(block.durationMs)})" },
+                    style = textStyle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
             is NoteBlock.ModelBox -> NotePanelPreview(block, textStyle, depth)
         }
     }
@@ -342,7 +378,10 @@ fun NoteRenderer(
     onPanelFocusConsumed: () -> Unit = {},
     readOnly: Boolean = false,
     caretOverride: NoteCaretOverride? = null,
-    onCompositionChanged: (Boolean) -> Unit = {}
+    onCompositionChanged: (Boolean) -> Unit = {},
+    audioPlaybackState: AudioPlaybackState = AudioPlaybackState(),
+    onToggleAudio: (String) -> Unit = {},
+    onSeekAudio: (String, Long) -> Unit = { _, _ -> }
 ) {
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -412,6 +451,13 @@ fun NoteRenderer(
 
                 is NoteBlock.Image -> NoteImageBlock(uri = block.uri)
 
+                is NoteBlock.Audio -> NoteAudioBlock(
+                    block = block,
+                    playbackState = audioPlaybackState,
+                    onTogglePlay = { onToggleAudio(block.uri) },
+                    onSeekTo = { positionMs -> onSeekAudio(block.uri, positionMs) }
+                )
+
                 is NoteBlock.ModelBox -> {
                     val panelTitleOverride = if (
                         caretOverride != null &&
@@ -449,7 +495,10 @@ fun NoteRenderer(
                             onPanelFocusConsumed = onPanelFocusConsumed,
                             readOnly = readOnly,
                             caretOverride = caretOverride,
-                            onCompositionChanged = onCompositionChanged
+                            onCompositionChanged = onCompositionChanged,
+                            audioPlaybackState = audioPlaybackState,
+                            onToggleAudio = onToggleAudio,
+                            onSeekAudio = onSeekAudio
                         )
                     }
                 }
@@ -595,6 +644,122 @@ private fun NoteImageBlock(
 }
 
 
+@Composable
+private fun NoteAudioBlock(
+    block: NoteBlock.Audio,
+    playbackState: AudioPlaybackState,
+    onTogglePlay: () -> Unit,
+    onSeekTo: (Long) -> Unit
+) {
+    val isActive = playbackState.activeUri == block.uri
+    val isPlaying = isActive && playbackState.isPlaying
+    val isBuffering = isActive && playbackState.isBuffering
+    val totalDurationMs = if (isActive && playbackState.durationMs > 0L) {
+        playbackState.durationMs
+    } else {
+        block.durationMs
+    }
+    val positionMs = if (isActive) playbackState.positionMs else 0L
+    val sliderFraction = if (totalDurationMs > 0L) {
+        (positionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color.Black.copy(alpha = 0.06f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    IconButton(onClick = onTogglePlay) {
+                        if (isBuffering) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (isPlaying) "Tạm dừng" else "Phát",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    if (block.title.isNotBlank()) {
+                        Text(
+                            text = block.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Slider(
+                        value = sliderFraction,
+                        onValueChange = { fraction ->
+                            if (totalDurationMs > 0L) {
+                                onSeekTo((fraction * totalDurationMs).toLong())
+                            }
+                        },
+                        enabled = isActive && totalDurationMs > 0L,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = formatAudioDuration(positionMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.DarkGray
+                        )
+                        Text(
+                            text = formatAudioDuration(totalDurationMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.DarkGray
+                        )
+                    }
+                }
+            }
+
+            if (isActive && !playbackState.error.isNullOrBlank()) {
+                Text(
+                    text = playbackState.error,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+    }
+}
+
+internal fun formatAudioDuration(durationMs: Long): String {
+    val totalSeconds = (durationMs.coerceAtLeast(0L) / 1000L)
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return "%d:%02d".format(minutes, seconds)
+}
+
+
 /**
  * Extracts clean, human-readable plain text from rich-text JSON content.
  * Used for notifications, previews, and search indexing without showing raw JSON blocks.
@@ -618,6 +783,9 @@ fun getNotePlainText(content: String): String {
                 }
                 is NoteBlock.Image -> {
                     texts.add("[Hình ảnh]")
+                }
+                is NoteBlock.Audio -> {
+                    texts.add(block.title.ifBlank { "[Âm thanh]" })
                 }
                 is NoteBlock.ModelBox -> {
                     if (block.title.isNotBlank()) texts.add(block.title.trim())
