@@ -57,7 +57,7 @@ class ProfileViewModel @Inject constructor(
 
     suspend fun uploadAvatar(uri: Uri): String? {
         val userId = currentUserId ?: return null
-        val mediaRef = mediaRepository.stageImage(uri, MediaScopeValues.AVATAR) ?: return null
+        val mediaRef = mediaRepository.stageImage(uri, MediaScopeValues.AVATAR, triggerSync = false) ?: return null
         userRepository.updateAvatar(userId, mediaRef)
         return mediaRef
     }
