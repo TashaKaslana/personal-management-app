@@ -2,6 +2,7 @@ package com.example.personal_management_app.data.local.sync
 
 enum class SyncDomain(val priority: Int) {
     TAG(10),
+    NOTIFICATION(15),
     NOTE(20),
     MEDIA(25),
     SETTING(30),

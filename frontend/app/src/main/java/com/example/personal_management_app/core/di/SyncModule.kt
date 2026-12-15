@@ -8,6 +8,7 @@ import com.example.personal_management_app.data.sync.FeedbackSyncHandler
 import com.example.personal_management_app.data.sync.MaintenanceStatusChecker
 import com.example.personal_management_app.data.sync.MediaSyncHandler
 import com.example.personal_management_app.data.sync.NoteSyncHandler
+import com.example.personal_management_app.data.sync.NotificationSyncHandler
 import com.example.personal_management_app.data.sync.SettingSyncHandler
 import com.example.personal_management_app.data.sync.SyncScheduler
 import com.example.personal_management_app.data.sync.TagSyncHandler
@@ -76,5 +77,11 @@ abstract class SyncModule {
     @IntoSet
     abstract fun bindFeedbackSyncHandler(
         handler: FeedbackSyncHandler
+    ): DomainSyncHandler
+
+    @Binds
+    @IntoSet
+    abstract fun bindNotificationSyncHandler(
+        handler: NotificationSyncHandler
     ): DomainSyncHandler
 }
