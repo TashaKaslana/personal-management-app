@@ -2,6 +2,7 @@ package com.example.personal_management_app.data.repositories
 
 import com.example.personal_management_app.core.service.SessionManager
 import com.example.personal_management_app.data.entities.FeedbackEntity
+import com.example.personal_management_app.data.entities.FeedbackType
 import com.example.personal_management_app.data.local.AppDatabase
 import com.example.personal_management_app.data.local.sync.SyncDomain
 import com.example.personal_management_app.data.local.sync.SyncOperation
@@ -47,7 +48,7 @@ class FeedbackRepository @Inject constructor(
         val now = System.currentTimeMillis()
         val feedback = FeedbackEntity(
             userId = uid,
-            feedbackType = type,
+            feedbackType = FeedbackType.fromRaw(type).name,
             content = content,
             deviceInfo = deviceInfo,
             createdAt = now,

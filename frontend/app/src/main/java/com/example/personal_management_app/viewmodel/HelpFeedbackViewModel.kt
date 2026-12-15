@@ -3,6 +3,7 @@
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.personal_management_app.data.entities.FeedbackType
 import com.example.personal_management_app.data.repositories.FeedbackRepository
 import com.example.personal_management_app.utils.matchesSearch
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -121,7 +122,7 @@ class HelpFeedbackViewModel @Inject constructor(
     private val _showFeedbackSheet = MutableStateFlow(false)
     val showFeedbackSheet = _showFeedbackSheet.asStateFlow()
 
-    private val _feedbackType = MutableStateFlow("Báo lỗi kỹ thuật")
+    private val _feedbackType = MutableStateFlow(FeedbackType.BUG_REPORT.name)
     val feedbackType = _feedbackType.asStateFlow()
 
     private val _feedbackContent = MutableStateFlow("")

@@ -307,6 +307,27 @@ data class UserSettingsDto(
 )
 
 @Serializable
+data class CreateFeedbackRequest(
+    val id: String? = null,
+    val feedbackType: String,
+    val content: String,
+    val deviceInfo: String? = null,
+)
+
+@Serializable
+data class FeedbackDto(
+    val id: String? = null,
+    val userId: String? = null,
+    val feedbackType: String? = null,
+    val content: String? = null,
+    val deviceInfo: String? = null,
+    val status: String? = null,
+    val adminNote: String? = null,
+    val createdAt: String? = null,
+    val updatedAt: String? = null,
+)
+
+@Serializable
 data class ApiResponse<T>(
     val success: Boolean,
     val message: String? = null,
