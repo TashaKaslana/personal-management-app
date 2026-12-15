@@ -1,18 +1,41 @@
 package com.example.personal_management_app.viewmodel
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.example.personal_management_app.data.entities.TagEntity
 import com.example.personal_management_app.data.entities.tagColors
+import com.example.personal_management_app.data.local.sync.SyncDomain
 import com.example.personal_management_app.data.repositories.TagRepository
+import com.example.personal_management_app.data.sync.SyncEngine
 import com.example.personal_management_app.utils.matchesSearch
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
 class TagViewModel @Inject constructor(
-    private val repository: TagRepository
+    private val repository: TagRepository,
+    private val syncEngine: SyncEngine
 ) : ViewModel() {
     val tags = repository.tags
+
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    fun refresh() {
+        if (_isRefreshing.value) return
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            try {
+                syncEngine.syncNow(setOf(SyncDomain.TAG, SyncDomain.NOTE))
+            } finally {
+                _isRefreshing.value = false
+            }
+        }
+    }
 
     fun filter(query: String): List<TagEntity> {
         return tags.value.filter { tag ->

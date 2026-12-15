@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.personal_management_app.core.service.MaintenanceState
 import com.example.personal_management_app.data.entities.NoteEntity
+import com.example.personal_management_app.data.local.sync.SyncDomain
 import com.example.personal_management_app.data.repositories.NoteRepository
 import com.example.personal_management_app.data.sync.SyncEngine
 import com.example.personal_management_app.data.sync.SyncEvent
@@ -31,6 +32,9 @@ class NoteViewModel @Inject constructor(
     private val _trashNotes = MutableStateFlow<List<NoteEntity>>(emptyList())
     val trashNotes = _trashNotes.asStateFlow()
 
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
     init {
         loadNotes()
         viewModelScope.launch {
@@ -48,6 +52,20 @@ class NoteViewModel @Inject constructor(
     fun retryFromMaintenance() {
         viewModelScope.launch {
             syncEngine.checkMaintenanceAndSync()
+        }
+    }
+
+    fun refresh(onComplete: (() -> Unit)? = null) {
+        if (_isRefreshing.value) return
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            try {
+                syncEngine.syncNow(setOf(SyncDomain.TAG, SyncDomain.NOTE))
+                _notes.value = repository.getList()
+                onComplete?.invoke()
+            } finally {
+                _isRefreshing.value = false
+            }
         }
     }
 
