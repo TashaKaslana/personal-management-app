@@ -94,6 +94,7 @@ fun NoteEditScreen(
     val tags by tagViewModel.tags.collectAsStateWithLifecycle()
     val tagColors = remember(tags) { tags.associate { it.name to it.color } }
     var showReminderDialog by remember { mutableStateOf(false) }
+    var reminderPanelId by remember { mutableStateOf<String?>(null) }
     var showDeleteForeverDialog by remember { mutableStateOf(false) }
     var showCollaboratorSheet by remember { mutableStateOf(false) }
     var colorPickerPanelId by remember { mutableStateOf<String?>(null) }
@@ -385,8 +386,11 @@ fun NoteEditScreen(
                             onPanelTogglePin = { panelId ->
                                 viewModel.togglePanelPin(panelId)
                             },
-                            onPanelReminderClick = {
-                                showReminderDialog = true
+                            onPanelToggleProgress = { panelId ->
+                                viewModel.togglePanelProgress(panelId)
+                            },
+                            onPanelReminderClick = { panelId ->
+                                reminderPanelId = panelId
                             },
                             onPanelDuplicate = { panelId ->
                                 viewModel.duplicatePanel(panelId)
@@ -417,6 +421,21 @@ fun NoteEditScreen(
                             viewModel.updatePanelBackground(targetPanelId, null)
                         },
                         onDismiss = { colorPickerPanelId = null }
+                    )
+                }
+
+                reminderPanelId?.let { targetPanelId ->
+                    ReminderPickerDialog(
+                        initial = viewModel.panelReminder(targetPanelId),
+                        onDismiss = { reminderPanelId = null },
+                        onSave = {
+                            viewModel.setPanelReminder(targetPanelId, it)
+                            reminderPanelId = null
+                        },
+                        onClear = {
+                            viewModel.clearPanelReminder(targetPanelId)
+                            reminderPanelId = null
+                        }
                     )
                 }
 

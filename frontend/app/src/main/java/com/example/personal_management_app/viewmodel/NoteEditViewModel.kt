@@ -41,14 +41,6 @@ import com.example.personal_management_app.data.sync.NoteConflictResolver
 import com.example.personal_management_app.data.sync.SyncEngine
 import com.example.personal_management_app.dtos.NoteEditDto
 import com.example.personal_management_app.dtos.NoteTextStyle
-import com.example.personal_management_app.utils.isRemoteUrl
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
 import com.example.personal_management_app.ui.components.note.NoteBlock
 import com.example.personal_management_app.ui.components.note.NoteCaret
 import com.example.personal_management_app.ui.components.note.NoteContentDocument
@@ -64,13 +56,24 @@ import com.example.personal_management_app.ui.components.note.loadTitleSpans
 import com.example.personal_management_app.ui.components.note.newNoteBlockId
 import com.example.personal_management_app.ui.components.note.saveNoteContent
 import com.example.personal_management_app.ui.components.note.selectionHasStyle
-import kotlin.math.max
-import kotlin.math.min
+import com.example.personal_management_app.ui.screen.reminder.ReminderScheduler
+import com.example.personal_management_app.utils.isRemoteUrl
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 import org.automerge.ChangeHash
 import java.io.File
 import java.util.Base64
 import java.util.UUID
+import kotlin.math.max
+import kotlin.math.min
+
 
 @HiltViewModel
 class NoteEditViewModel @Inject constructor(
@@ -83,6 +86,7 @@ class NoteEditViewModel @Inject constructor(
     private val liveSessionFactory: AblyLiveNoteSessionFactory,
     private val sessionManager: SessionManager,
     private val syncEngine: SyncEngine,
+    private val reminderScheduler: ReminderScheduler,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
     val isOnline get() = syncEngine.isOnline
@@ -119,8 +123,8 @@ class NoteEditViewModel @Inject constructor(
     }
 
     /**
-     * Applies an incoming binary Automerge delta from a peer or server.
-     * Buffers automatically if the focused Compose field has an active IME composition.
+    - Applies an incoming binary Automerge delta from a peer or server.
+    - Buffers automatically if the focused Compose field has an active IME composition.
      */
     fun applyRemoteCrdtDelta(delta: ByteArray) {
         val engine = ensureCrdtEngine() ?: return
@@ -275,6 +279,9 @@ class NoteEditViewModel @Inject constructor(
 
     fun panelBackground(id: String): String? =
         allBlocks.filterIsInstance<NoteBlock.ModelBox>().find { it.id == id }?.backgroundColor
+
+    fun panelReminder(id: String): NoteReminder? =
+        allBlocks.filterIsInstance<NoteBlock.ModelBox>().find { it.id == id }?.reminder
 
     fun consumePanelFocus() {
         pendingPanelFocusId = null
@@ -653,6 +660,35 @@ class NoteEditViewModel @Inject constructor(
         applyCrdtProjection(res.projection, markLocalDirty = true)
     }
 
+    fun togglePanelProgress(id: String) {
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.togglePanelProgress(id)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
+    }
+
+    fun setPanelReminder(id: String, reminder: NoteReminder) {
+        val engine = ensureCrdtEngine() ?: return
+        val encoded = Json.encodeToString(NoteReminder.serializer(), reminder)
+        val res = engine.updatePanelReminder(id, encoded)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
+
+        val currentNote = note ?: return
+        val panel = allBlocks.filterIsInstance<NoteBlock.ModelBox>().find { it.id == id } ?: return
+        reminderScheduler.schedulePanelNow(
+            noteId = currentNote.id,
+            noteTitle = currentNote.title,
+            panel = panel,
+            reminder = reminder
+        )
+    }
+
+    fun clearPanelReminder(id: String) {
+        val engine = ensureCrdtEngine() ?: return
+        val res = engine.updatePanelReminder(id, null)
+        applyCrdtProjection(res.projection, markLocalDirty = true)
+        note?.id?.let { reminderScheduler.cancelPanel(it, id) }
+    }
+
     fun duplicatePanel(id: String) {
         val engine = ensureCrdtEngine() ?: return
         val res = engine.duplicatePanel(id)
@@ -669,6 +705,7 @@ class NoteEditViewModel @Inject constructor(
         val engine = ensureCrdtEngine() ?: return
         val res = engine.deleteBlock(id)
         applyCrdtProjection(res.projection, markLocalDirty = true)
+        note?.id?.let { reminderScheduler.cancelPanel(it, id) }
     }
 
     private fun updateBlockHeading(id: String, heading: NoteHeading) {
@@ -692,10 +729,10 @@ class NoteEditViewModel @Inject constructor(
     }
 
     /**
-     * Inserts a block right after the block holding the caret, inside that panel when the
-     * caret already sits in one, so panels can be created exactly where the user types.
+    - Inserts a block right after the block holding the caret, inside that panel when the
+    - caret already sits in one, so panels can be created exactly where the user types.
      *
-     * @param keepTrailingText a boolean to control new text line after block being inserted, yes = true
+    - @param keepTrailingText a boolean to control new text line after block being inserted, yes = true
      */
     private fun insertAtCaret(block: NoteBlock, keepTrailingText: Boolean = false) {
         val panelId = focusedPanelId()
@@ -887,9 +924,23 @@ class NoteEditViewModel @Inject constructor(
                 } else {
                     block.pinned
                 }
+                val mergedProgress = if (!block.showProgress && localMatch?.showProgress == true) {
+                    changed = true
+                    true
+                } else {
+                    block.showProgress
+                }
+                val mergedReminder = if (block.reminder == null && localMatch?.reminder != null) {
+                    changed = true
+                    localMatch.reminder
+                } else {
+                    block.reminder
+                }
                 block.copy(
                     reactions = mergedReactions,
                     pinned = mergedPinned,
+                    showProgress = mergedProgress,
+                    reminder = mergedReminder,
                     blocks = mergedChildren
                 )
             } else {
@@ -931,7 +982,6 @@ class NoteEditViewModel @Inject constructor(
         viewModelScope.launch {
             isOnline.collectLatest { online ->
                 if (online) {
-                    // Sync-first gate: flush offline edits & reconcile version before attaching Ably
                     if (hasLocalDirtyEdits) {
                         saveDraft()
                         syncEngine.syncNow(setOf(SyncDomain.NOTE))
@@ -1095,7 +1145,6 @@ class NoteEditViewModel @Inject constructor(
 
         val deltaBase64 = Base64.getEncoder().encodeToString(delta)
         if (deltaBase64.length > MAX_ABLY_CRDT_DELTA_BASE64_CHARS) {
-            // Large payload (>48 KB): bypass Ably frame limit and checkpoint directly via HTTP
             saveDraft()
             syncEngine.syncNow(setOf(SyncDomain.NOTE))
             return
@@ -1148,7 +1197,6 @@ class NoteEditViewModel @Inject constructor(
             crdtEngine?.let { lastPublishedCrdtHeads = it.getHeads() }
             return
         }
-        // Large checkpoint (>48 KB) or missing inline delta: pull authoritative state via HTTP
         if (!event.checkpointUrl.isNullOrBlank() || event.version > localVer) {
             if (hasLocalDirtyEdits) {
                 saveDraft()

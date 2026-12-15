@@ -37,9 +37,11 @@ import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Percent
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -50,6 +52,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -84,7 +87,9 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import coil3.compose.SubcomposeAsyncImage
 import com.example.personal_management_app.data.crdt.NoteCaretOverride
+import com.example.personal_management_app.data.entities.NoteReminder
 import com.example.personal_management_app.data.media.AudioPlaybackState
+import com.example.personal_management_app.ui.components.reminder.label
 import com.example.personal_management_app.utils.toComposeColor
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -157,8 +162,17 @@ sealed class NoteBlock {
         val backgroundColor: String? = null,
         val reactions: List<String> = emptyList(),
         val pinned: Boolean = false,
+        val showProgress: Boolean = false,
+        val reminder: NoteReminder? = null,
         val blocks: List<NoteBlock> = emptyList()
     ) : NoteBlock()
+}
+
+/** Tính số lượng checkbox đã hoàn thành / tổng số checkbox bên trong Panel. */
+fun NoteBlock.ModelBox.checklistStats(): Pair<Int, Int> {
+    val checkboxes = blocks.flatMap { it.flattenBlocks() }.filterIsInstance<NoteBlock.Checkbox>()
+    val completed = checkboxes.count { it.checked }
+    return completed to checkboxes.size
 }
 
 /** Blocks of a panel, depth first, so the panel itself is followed by its own children. */
@@ -358,42 +372,64 @@ private fun NotePanelPreview(
         color = innerColor,
         fontStyle = if (block.type == NotePanelType.Quote) FontStyle.Italic else textStyle.fontStyle
     )
-    val hasChrome = !transparent || block.pinned || block.reactions.isNotEmpty()
+    val (doneCount, totalCount) = block.checklistStats()
+    val progressPercent = if (totalCount > 0) (doneCount * 100) / totalCount else 0
 
     Column(
         verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier
             .fillMaxWidth()
             .background(containerColor, RoundedCornerShape(10.dp))
-            .then(
-                if (!hasChrome) {
-                    Modifier
-                } else {
-                    Modifier.border(
-                        width = 1.dp,
-                        color = Color.Gray.copy(alpha = 0.25f),
-                        shape = RoundedCornerShape(10.dp)
-                    )
-                }
+            .border(
+                width = 1.dp,
+                color = Color.Gray.copy(alpha = 0.25f),
+                shape = RoundedCornerShape(10.dp)
             )
-            .padding(if (!hasChrome) 0.dp else 8.dp)
+            .padding(8.dp)
     ) {
-        if (block.pinned) {
+        if (block.pinned || block.reminder != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Bookmark,
-                    contentDescription = "Đã đánh dấu",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(11.dp)
-                )
-                Text(
-                    text = "Đã đánh dấu",
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                if (block.pinned) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Bookmark,
+                            contentDescription = "Đã đánh dấu",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = "Đã đánh dấu",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                block.reminder?.let { rem ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.NotificationsActive,
+                            contentDescription = "Nhắc nhở",
+                            tint = innerColor.copy(alpha = 0.75f),
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = rem.label(),
+                            fontSize = 10.sp,
+                            color = innerColor.copy(alpha = 0.75f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
         if (block.title.isNotBlank()) {
@@ -402,11 +438,32 @@ private fun NotePanelPreview(
                     block.title,
                     block.titleSpans
                 ),
-                style = innerStyle.copy(fontWeight = FontWeight.Medium)
+                style = innerStyle.copy(fontWeight = FontWeight.SemiBold)
                     .forPreview(block.titleHeading),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+        if (block.showProgress) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                LinearProgressIndicator(
+                    progress = { if (totalCount > 0) doneCount.toFloat() / totalCount.toFloat() else 0f },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                )
+                Text(
+                    text = "$progressPercent%",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = innerColor.copy(alpha = 0.8f)
+                )
+            }
         }
         if (depth < 1) {
             NoteBlocksPreview(block.blocks, innerStyle, maxBlocks = 2, depth = depth + 1)
@@ -428,9 +485,9 @@ private fun NotePanelPreview(
 }
 
 /**
- * Draws one level of blocks. A panel calls this again with its own children.
- * Callbacks stay the same at every depth; the ViewModel finds the block by id.
- * [parentBackground] is what a panel inherits when its own background is null.
+- Draws one level of blocks. A panel calls this again with its own children.
+- Callbacks stay the same at every depth; the ViewModel finds the block by id.
+- [parentBackground] is what a panel inherits when its own background is null.
  */
 @Composable
 fun NoteRenderer(
@@ -456,6 +513,7 @@ fun NoteRenderer(
     onPanelResetBackground: (String) -> Unit = {},
     onPanelToggleReaction: (String, String) -> Unit = { _, _ -> },
     onPanelTogglePin: (String) -> Unit = {},
+    onPanelToggleProgress: (String) -> Unit = {},
     onPanelReminderClick: (String) -> Unit = {},
     onPanelDuplicate: (String) -> Unit = {},
     onPanelMoveUp: (String) -> Unit = {},
@@ -566,6 +624,7 @@ fun NoteRenderer(
                         onResetBackgroundClick = { onPanelResetBackground(block.id) },
                         onToggleReaction = { emoji -> onPanelToggleReaction(block.id, emoji) },
                         onTogglePin = { onPanelTogglePin(block.id) },
+                        onToggleProgress = { onPanelToggleProgress(block.id) },
                         onReminderClick = { onPanelReminderClick(block.id) },
                         onDuplicateClick = { onPanelDuplicate(block.id) },
                         onMoveUpClick = { onPanelMoveUp(block.id) },
@@ -595,6 +654,7 @@ fun NoteRenderer(
                             onPanelResetBackground = onPanelResetBackground,
                             onPanelToggleReaction = onPanelToggleReaction,
                             onPanelTogglePin = onPanelTogglePin,
+                            onPanelToggleProgress = onPanelToggleProgress,
                             onPanelReminderClick = onPanelReminderClick,
                             onPanelDuplicate = onPanelDuplicate,
                             onPanelMoveUp = onPanelMoveUp,
@@ -625,6 +685,7 @@ private fun NotePanel(
     onResetBackgroundClick: () -> Unit = {},
     onToggleReaction: (String) -> Unit = {},
     onTogglePin: () -> Unit = {},
+    onToggleProgress: () -> Unit = {},
     onReminderClick: () -> Unit = {},
     onDuplicateClick: () -> Unit = {},
     onMoveUpClick: () -> Unit = {},
@@ -645,10 +706,9 @@ private fun NotePanel(
         NotePanelType.Quote -> Color(0xFF9E9E9E)
         else -> null
     }
+    val innerContentColor = noteContentColor(block.effectiveBackground(parentBackground))
     val panelStyle = textStyle.copy(
-        color = noteContentColor(
-            block.effectiveBackground(parentBackground)
-        ),
+        color = innerContentColor,
         fontStyle = if (block.type == NotePanelType.Quote) FontStyle.Italic else textStyle.fontStyle
     )
     val focusRequester = remember(block.id) { FocusRequester() }
@@ -658,6 +718,10 @@ private fun NotePanel(
 
     val quickEmojis = listOf("💯", "👍", "👎", "❤️")
     val allEmojis = listOf("💯", "👍", "👎", "❤️", "🔥", "⭐", "✅", "💡", "📌", "🎉", "⚠️", "❓")
+
+    val (doneCount, totalCount) = block.checklistStats()
+    val progressFraction = if (totalCount > 0) doneCount.toFloat() / totalCount.toFloat() else 0f
+    val progressPercent = if (totalCount > 0) (doneCount * 100) / totalCount else 0
 
     fun copyPanelContent() {
         val lines = buildList {
@@ -685,14 +749,13 @@ private fun NotePanel(
     }
 
     Box(modifier = Modifier.fillMaxWidth()) {
-        // 1. Khung Panel giữ nguyên kích thước & padding cố định
+        // 1. Khung Panel luôn có border mảnh & padding 12.dp mặc định cho nội dung bên trong
         NoteThemedSurface(
             background = block.effectiveBackground(parentBackground),
-            shape = RoundedCornerShape(if (decorated) 12.dp else 8.dp),
+            shape = RoundedCornerShape(if (decorated) 12.dp else 10.dp),
             transparent = block.isTransparent,
             border = when {
                 focused -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                block.isTransparent -> null
                 else -> BorderStroke(1.dp, Color.Gray.copy(alpha = 0.25f))
             },
             modifier = Modifier.fillMaxWidth()
@@ -713,44 +776,114 @@ private fun NotePanel(
                     )
                 }
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .padding(if (decorated || focused || block.reactions.isNotEmpty() || block.pinned) 10.dp else 0.dp)
+                        .padding(12.dp)
                 ) {
-                    if (block.pinned) {
+                    if (block.pinned || block.reminder != null) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Bookmark,
-                                contentDescription = "Đã đánh dấu",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = "Đã đánh dấu",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            if (block.pinned) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Bookmark,
+                                        contentDescription = "Đã đánh dấu",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Đã đánh dấu",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            block.reminder?.let { reminder ->
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(enabled = !readOnly) { onReminderClick() }
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.NotificationsActive,
+                                            contentDescription = "Nhắc nhở panel",
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = reminder.label(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    NoteStyledField(
-                        text = block.title,
-                        spans = block.titleSpans,
-                        style = panelStyle.copy(fontWeight = FontWeight.Medium)
-                            .withHeading(block.titleHeading),
-                        onEdit = onTitleEdit,
-                        fieldKey = block.id + ":title",
-                        focusRequester = focusRequester,
-                        readOnly = readOnly,
-                        selectionOverride = titleSelectionOverride,
-                        selectionOverrideRevision = titleSelectionOverrideRevision,
-                        onCompositionChanged = onTitleCompositionChanged,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    // Ô đặt tên Panel (hiển thị placeholder rõ ràng khi chưa đặt tên)
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        if (block.title.isEmpty() && !readOnly) {
+                            Text(
+                                text = "Tên panel...",
+                                style = panelStyle.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = innerContentColor.copy(alpha = 0.45f)
+                                ).withHeading(block.titleHeading)
+                            )
+                        }
+                        NoteStyledField(
+                            text = block.title,
+                            spans = block.titleSpans,
+                            style = panelStyle.copy(fontWeight = FontWeight.SemiBold)
+                                .withHeading(block.titleHeading),
+                            onEdit = onTitleEdit,
+                            fieldKey = block.id + ":title",
+                            focusRequester = focusRequester,
+                            readOnly = readOnly,
+                            selectionOverride = titleSelectionOverride,
+                            selectionOverrideRevision = titleSelectionOverrideRevision,
+                            onCompositionChanged = onTitleCompositionChanged,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    // Thanh hiển thị tiến độ % hoàn thành theo checklist
+                    if (block.showProgress) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            LinearProgressIndicator(
+                                progress = { progressFraction },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                            )
+                            Text(
+                                text = if (totalCount > 0) "$progressPercent% ($doneCount/$totalCount)" else "0%",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = innerContentColor.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
 
                     content(panelStyle)
 
@@ -758,7 +891,7 @@ private fun NotePanel(
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(top = 4.dp)
+                            modifier = Modifier.padding(top = 2.dp)
                         ) {
                             block.reactions.forEach { emoji ->
                                 Surface(
@@ -886,7 +1019,7 @@ private fun NotePanel(
                             DropdownMenu(
                                 expanded = showMoreMenu,
                                 onDismissRequest = { showMoreMenu = false },
-                                modifier = Modifier.width(230.dp)
+                                modifier = Modifier.width(245.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -992,6 +1125,22 @@ private fun NotePanel(
 
                                 DropdownMenuItem(
                                     text = {
+                                        Text(if (block.showProgress) "Ẩn Tiến Độ %" else "Hiển Thị Tiến Độ %")
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.Percent,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onToggleProgress()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
                                         Text(if (block.pinned) "Bỏ Đánh Dấu Panel" else "Đánh Dấu Panel")
                                     },
                                     leadingIcon = {
@@ -1013,10 +1162,16 @@ private fun NotePanel(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Tạo Thông Báo Nhắc Nhở") },
+                                    text = {
+                                        Text(
+                                            if (block.reminder != null) "Sửa Nhắc Nhở Panel"
+                                            else "Tạo Thông Báo Nhắc Nhở"
+                                        )
+                                    },
                                     leadingIcon = {
                                         Icon(
-                                            Icons.Filled.NotificationsNone,
+                                            if (block.reminder != null) Icons.Filled.NotificationsActive
+                                            else Icons.Filled.NotificationsNone,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -1345,8 +1500,8 @@ internal fun formatAudioDuration(durationMs: Long): String {
 }
 
 /**
- * Extracts clean, human-readable plain text from rich-text JSON content.
- * Used for notifications, previews, and search indexing without showing raw JSON blocks.
+- Extracts clean, human-readable plain text from rich-text JSON content.
+- Used for notifications, previews, and search indexing without showing raw JSON blocks.
  */
 fun getNotePlainText(content: String): String {
     if (content.isBlank()) return ""

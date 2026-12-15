@@ -19,18 +19,10 @@ class ReminderAlarmManager @Inject constructor() {
         const val EXTRA_DESCRIPTION = "EXTRA_DESCRIPTION"
         const val EXTRA_ID = "EXTRA_ID"
 
-        const val CHANNEL_ID = "reminders_channel"
-        const val CHANNEL_NAME = "Reminders"
+        const val CHANNEL_ID = "reminders_channel_v2"
+        const val CHANNEL_NAME = "Lời nhắc ghi chú"
     }
 
-    /**
-     * Schedules an alarm for the given reminder.
-     *
-     * On Android 12+ (API 31) exact alarms require the SCHEDULE_EXACT_ALARM
-     * special access (declared in the manifest). If the user has not granted it,
-     * we fall back to an inexact alarm so reminders still fire (possibly with
-     * a small delay). On Android 10/11 the permission is implicitly granted.
-     */
     fun schedule(
         context: Context,
         reminderId: String,
@@ -61,18 +53,11 @@ class ReminderAlarmManager @Inject constructor() {
         pendingIntent.cancel()
     }
 
-    /**
-     * Whether the app can schedule exact alarms. Always true below Android 12.
-     */
     fun canScheduleExactAlarms(context: Context): Boolean {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
     }
 
-    /**
-     * Intent that opens the system "Alarms & reminders" special access screen,
-     * so the UI can prompt the user to grant exact alarm permission (Android 12+).
-     */
     fun exactAlarmSettingsIntent(): Intent? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
@@ -98,14 +83,13 @@ class ReminderAlarmManager @Inject constructor() {
         description: String
     ): PendingIntent {
         val intent = Intent(context, ReminderAlarmReceiver::class.java).apply {
-            action = "com.example.personal_management_app.action.TRIGGER_REMINDER"
             putExtra(EXTRA_ID, reminderId)
             putExtra(EXTRA_TITLE, title)
             putExtra(EXTRA_DESCRIPTION, description)
         }
         return PendingIntent.getBroadcast(
             context,
-            reminderId.hashCode(), // unique per reminder so multiple alarms can coexist
+            reminderId.hashCode(),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

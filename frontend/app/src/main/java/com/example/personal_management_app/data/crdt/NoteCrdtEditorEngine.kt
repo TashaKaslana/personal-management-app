@@ -215,6 +215,16 @@ class NoteCrdtEditorEngine(
         return CrdtLocalMutationResult(delta, doc.project())
     }
 
+    fun togglePanelProgress(blockId: String): CrdtLocalMutationResult {
+        val delta = doc.togglePanelProgress(blockId)
+        return CrdtLocalMutationResult(delta, doc.project())
+    }
+
+    fun updatePanelReminder(blockId: String, reminderJsonStr: String?): CrdtLocalMutationResult {
+        val delta = doc.updatePanelReminder(blockId, reminderJsonStr)
+        return CrdtLocalMutationResult(delta, doc.project())
+    }
+
     fun duplicatePanel(blockId: String): CrdtLocalMutationResult {
         val delta = doc.duplicatePanel(blockId)
         return CrdtLocalMutationResult(delta, doc.project())

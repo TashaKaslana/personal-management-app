@@ -212,6 +212,27 @@ class NoteCrdtDocument private constructor(
         }
     }
 
+    fun togglePanelProgress(blockId: String): ByteArray? {
+        return mutate { tx ->
+            val location = findBlockLocation(tx, blockId) ?: return@mutate false
+            val current = (tx.get(location.blockObj, NoteCrdtSchema.KEY_SHOW_PROGRESS).orElse(null) as? AmValue.Bool)?.value ?: false
+            tx.set(location.blockObj, NoteCrdtSchema.KEY_SHOW_PROGRESS, !current)
+            true
+        }
+    }
+
+    fun updatePanelReminder(blockId: String, reminderJsonStr: String?): ByteArray? {
+        return mutate { tx ->
+            val location = findBlockLocation(tx, blockId) ?: return@mutate false
+            if (reminderJsonStr != null) {
+                tx.set(location.blockObj, NoteCrdtSchema.KEY_REMINDER_JSON, reminderJsonStr)
+            } else {
+                tx.setNull(location.blockObj, NoteCrdtSchema.KEY_REMINDER_JSON)
+            }
+            true
+        }
+    }
+
     fun duplicatePanel(blockId: String): ByteArray? {
         return mutate { tx ->
             val location = findBlockLocation(tx, blockId) ?: return@mutate false
@@ -640,6 +661,7 @@ class NoteCrdtDocument private constructor(
                     tx.setNull(blockObj, NoteCrdtSchema.KEY_BACKGROUND_COLOR)
                 }
                 tx.set(blockObj, NoteCrdtSchema.KEY_PINNED, block.pinned)
+                tx.set(blockObj, NoteCrdtSchema.KEY_SHOW_PROGRESS, block.showProgress)
             }
         }
     }

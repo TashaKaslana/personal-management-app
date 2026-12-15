@@ -1,5 +1,6 @@
 package com.example.personal_management_app.data.crdt
 
+import com.example.personal_management_app.data.entities.NoteReminder
 import com.example.personal_management_app.dtos.NoteTextStyle
 import com.example.personal_management_app.ui.components.note.NoteBlock
 import com.example.personal_management_app.ui.components.note.NoteContentDocument
@@ -7,6 +8,7 @@ import com.example.personal_management_app.ui.components.note.NoteHeading
 import com.example.personal_management_app.ui.components.note.NoteInlineStyle
 import com.example.personal_management_app.ui.components.note.NotePanelType
 import com.example.personal_management_app.ui.components.note.NoteTextSpan
+import kotlinx.serialization.json.Json
 import org.automerge.AmValue
 import org.automerge.ExpandMark
 import org.automerge.Mark
@@ -16,8 +18,7 @@ import org.automerge.Read
 import org.automerge.Transaction
 
 /**
-- Shared Automerge schema constants for Note CRDT documents.
-- Both Android (Kotlin) and Spring Boot (Java) must agree on these exact keys.
+ * Shared Automerge schema constants for Note CRDT documents.
  */
 object NoteCrdtSchema {
     const val CURRENT_SCHEMA_VERSION = 1
@@ -47,6 +48,8 @@ object NoteCrdtSchema {
     const val KEY_PANEL_TYPE = "panelType"
     const val KEY_REACTIONS = "reactions"
     const val KEY_PINNED = "pinned"
+    const val KEY_SHOW_PROGRESS = "showProgress"
+    const val KEY_REMINDER_JSON = "reminderJson"
 
     // Block type discriminators (match @SerialName on NoteBlock subclasses)
     const val TYPE_TEXT = "Text"
@@ -70,7 +73,7 @@ object NoteCrdtSchema {
 }
 
 /**
-- Immutable UI/persistence projection read out of an Automerge Note document.
+ * Immutable UI/persistence projection read out of an Automerge Note document.
  */
 data class NoteCrdtProjection(
     val title: String = "",
@@ -88,10 +91,11 @@ data class NoteCrdtProjection(
 }
 
 /**
-- Bidirectional projector between [NoteCrdtProjection] / [NoteContentDocument] and
-- an Automerge [Read] / [Transaction].
+ * Bidirectional projector between [NoteCrdtProjection] / [NoteContentDocument] and
+ * an Automerge [Read] / [Transaction].
  */
 object NoteCrdtProjector {
+    private val reminderJson = Json { ignoreUnknownKeys = true }
 
     fun writeProjection(tx: Transaction, projection: NoteCrdtProjection) {
         tx.set(ObjectId.ROOT, NoteCrdtSchema.KEY_SCHEMA_VERSION, NoteCrdtSchema.CURRENT_SCHEMA_VERSION)
@@ -163,6 +167,16 @@ object NoteCrdtProjector {
                     tx.setNull(blockObj, NoteCrdtSchema.KEY_BACKGROUND_COLOR)
                 }
                 tx.set(blockObj, NoteCrdtSchema.KEY_PINNED, block.pinned)
+                tx.set(blockObj, NoteCrdtSchema.KEY_SHOW_PROGRESS, block.showProgress)
+                if (block.reminder != null) {
+                    tx.set(
+                        blockObj,
+                        NoteCrdtSchema.KEY_REMINDER_JSON,
+                        reminderJson.encodeToString(NoteReminder.serializer(), block.reminder)
+                    )
+                } else {
+                    tx.setNull(blockObj, NoteCrdtSchema.KEY_REMINDER_JSON)
+                }
                 val reactionsListObj = tx.set(blockObj, NoteCrdtSchema.KEY_REACTIONS, ObjectType.LIST)
                 block.reactions.forEachIndexed { idx, emoji ->
                     tx.insert(reactionsListObj, idx.toLong(), emoji)
@@ -275,6 +289,9 @@ object NoteCrdtProjector {
                 val panelType = readPanelType(read, blockObj)
                 val backgroundColor = readNullableString(read, blockObj, NoteCrdtSchema.KEY_BACKGROUND_COLOR)
                 val pinned = readBoolean(read, blockObj, NoteCrdtSchema.KEY_PINNED) ?: false
+                val showProgress = readBoolean(read, blockObj, NoteCrdtSchema.KEY_SHOW_PROGRESS) ?: false
+                val reminder = readNullableString(read, blockObj, NoteCrdtSchema.KEY_REMINDER_JSON)
+                    ?.let { raw -> runCatching { reminderJson.decodeFromString(NoteReminder.serializer(), raw) }.getOrNull() }
                 val reactions = readStringList(read, blockObj, NoteCrdtSchema.KEY_REACTIONS)
                 val children = readBlocksList(read, blockObj, NoteCrdtSchema.KEY_BLOCKS)
                 NoteBlock.ModelBox(
@@ -286,6 +303,8 @@ object NoteCrdtProjector {
                     backgroundColor = backgroundColor,
                     reactions = reactions,
                     pinned = pinned,
+                    showProgress = showProgress,
+                    reminder = reminder,
                     blocks = children
                 )
             }

@@ -1,5 +1,15 @@
 package com.example.personal_management_app.ui.components.reminder
 
+import android.Manifest
+import android.app.AlarmManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -18,7 +28,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.personal_management_app.data.entities.NoteReminder
 import com.example.personal_management_app.data.entities.ReminderRepeat
 import java.util.Calendar
@@ -31,9 +43,9 @@ fun ReminderPickerDialog(
     onSave: (NoteReminder) -> Unit,
     onClear: () -> Unit
 ) {
+    val context = LocalContext.current
     val seed = initial?.atMillis ?: Calendar.getInstance().apply {
-        add(Calendar.HOUR_OF_DAY, 1)
-        set(Calendar.MINUTE, 0)
+        add(Calendar.MINUTE, 5)
         set(Calendar.SECOND, 0)
         set(Calendar.MILLISECOND, 0)
     }.timeInMillis
@@ -46,6 +58,45 @@ fun ReminderPickerDialog(
     )
     var repeat by remember { mutableStateOf(initial?.repeat ?: ReminderRepeat.Once) }
     var pickingTime by remember { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            Toast.makeText(context, "Vui lòng cấp quyền thông báo để nhận lời nhắc", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun commitReminder() {
+        val dateMillis = dateState.selectedDateMillis ?: return
+        val targetMillis = reminderAt(dateMillis, timeState.hour, timeState.minute)
+        if (targetMillis <= System.currentTimeMillis()) {
+            Toast.makeText(context, "Vui lòng chọn thời gian trong tương lai", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            if (!alarmManager.canScheduleExactAlarms()) {
+                Toast.makeText(context, "Hãy bật quyền Báo thức & lời nhắc cho ứng dụng", Toast.LENGTH_LONG).show()
+                context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
+                return
+            }
+        }
+
+        onSave(
+            NoteReminder(
+                atMillis = targetMillis,
+                repeat = repeat
+            )
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -90,15 +141,7 @@ fun ReminderPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                val dateMillis = dateState.selectedDateMillis ?: return@TextButton
-                onSave(
-                    NoteReminder(
-                        atMillis = reminderAt(dateMillis, timeState.hour, timeState.minute),
-                        repeat = repeat
-                    )
-                )
-            }) {
+            TextButton(onClick = { commitReminder() }) {
                 Text("Lưu")
             }
         },
