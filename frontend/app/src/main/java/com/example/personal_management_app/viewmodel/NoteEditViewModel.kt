@@ -20,6 +20,8 @@ import com.example.personal_management_app.data.entities.NoteReminder
 import com.example.personal_management_app.data.local.entities.MediaScopeValues
 import com.example.personal_management_app.data.local.sync.SyncDomain
 import com.example.personal_management_app.data.mapper.NoteMapper
+import com.example.personal_management_app.data.media.AudioPlaybackState
+import com.example.personal_management_app.data.media.NoteAudioPlayer
 import com.example.personal_management_app.data.realtime.AblyLiveNoteSessionFactory
 import com.example.personal_management_app.data.realtime.CollaboratorPresence
 import com.example.personal_management_app.data.realtime.CrdtCheckpointPayload
@@ -63,6 +65,7 @@ import kotlin.math.max
 import kotlin.math.min
 import dagger.hilt.android.lifecycle.HiltViewModel
 import org.automerge.ChangeHash
+import java.io.File
 import java.util.Base64
 import java.util.UUID
 
@@ -71,6 +74,7 @@ class NoteEditViewModel @Inject constructor(
     private val mapper: NoteMapper,
     private val noteRepository: NoteRepository,
     private val mediaRepository: MediaRepository,
+    private val audioPlayer: NoteAudioPlayer,
     private val collaboratorRepository: NoteCollaboratorRepository,
     private val liveSessionFactory: AblyLiveNoteSessionFactory,
     private val sessionManager: SessionManager,
@@ -78,6 +82,7 @@ class NoteEditViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
     val isOnline get() = syncEngine.isOnline
+    val audioPlaybackState: StateFlow<AudioPlaybackState> get() = audioPlayer.state
     private val noteId: String? = savedStateHandle.get<String>("noteId")
 
     private val _liveConnectionState = MutableStateFlow(LiveConnectionState.IDLE)
@@ -516,6 +521,38 @@ class NoteEditViewModel @Inject constructor(
     fun addImage(uri: String) {
         if (uri.isBlank()) return
         insertAtCaret(NoteBlock.Image(id = newNoteBlockId(), uri = uri), keepTrailingText = true)
+    }
+
+    fun toggleAudio(uri: String) {
+        audioPlayer.togglePlay(uri)
+    }
+
+    fun seekAudio(uri: String, positionMs: Long) {
+        audioPlayer.seekTo(uri, positionMs)
+    }
+
+    fun addAudio(uri: String, durationMs: Long = 0L, title: String = "") {
+        if (uri.isBlank()) return
+        insertAtCaret(
+            NoteBlock.Audio(
+                id = newNoteBlockId(),
+                uri = uri,
+                durationMs = durationMs,
+                title = title
+            ),
+            keepTrailingText = true
+        )
+    }
+
+    fun addRecordedAudio(file: File, durationMs: Long, title: String = "") {
+        val targetNoteId = note?.id ?: newNote.id
+        viewModelScope.launch {
+            val mediaRef = mediaRepository.stageAudioFile(file, targetNoteId)
+            file.delete()
+            if (mediaRef != null) {
+                addAudio(mediaRef, durationMs, title)
+            }
+        }
     }
 
     fun addImageFromUri(uri: Uri) {
@@ -1040,6 +1077,7 @@ class NoteEditViewModel @Inject constructor(
         runCatching { Base64.getDecoder().decode(encoded.trim()) }.getOrNull()
 
     override fun onCleared() {
+        audioPlayer.stop()
         opPublishJob?.cancel()
         autoSaveJob?.cancel()
         stopLiveSession()
