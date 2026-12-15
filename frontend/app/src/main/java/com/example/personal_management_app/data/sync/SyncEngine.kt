@@ -1,6 +1,8 @@
 package com.example.personal_management_app.data.sync
 
 import com.example.personal_management_app.core.network.ConnectivityObserver
+import com.example.personal_management_app.core.service.MaintenanceManager
+import com.example.personal_management_app.core.service.MaintenanceState
 import com.example.personal_management_app.core.service.SessionManager
 import com.example.personal_management_app.data.local.sync.SyncDomain
 import com.example.personal_management_app.data.local.sync.SyncQueueDao
@@ -12,14 +14,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -34,14 +42,26 @@ class SyncEngine @Inject constructor(
     private val connectivityObserver: ConnectivityObserver,
     private val syncQueueDao: SyncQueueDao,
     private val handlers: Set<@JvmSuppressWildcards DomainSyncHandler>,
-    private val syncScheduler: SyncScheduler
+    private val syncScheduler: SyncScheduler,
+    private val maintenanceManager: MaintenanceManager,
+    private val maintenanceStatusChecker: MaintenanceStatusChecker
 ) {
     constructor(
         sessionManager: SessionManager,
         connectivityObserver: ConnectivityObserver,
         syncQueueDao: SyncQueueDao,
-        handlers: Set<DomainSyncHandler>
-    ) : this(sessionManager, connectivityObserver, syncQueueDao, handlers, NoOpSyncScheduler)
+        handlers: Set<DomainSyncHandler>,
+        syncScheduler: SyncScheduler = NoOpSyncScheduler
+    ) : this(
+        sessionManager,
+        connectivityObserver,
+        syncQueueDao,
+        handlers,
+        syncScheduler,
+        MaintenanceManager(),
+        NoOpMaintenanceStatusChecker
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
 
@@ -51,17 +71,29 @@ class SyncEngine @Inject constructor(
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
-    val isOnline: StateFlow<Boolean> get() = connectivityObserver.isOnline
+    val maintenanceState: StateFlow<MaintenanceState> = maintenanceManager.state
+
+    /** Effective online status: true only when device has network AND server is not under maintenance. */
+    val isOnline: StateFlow<Boolean> = combine(
+        connectivityObserver.isOnline,
+        maintenanceManager.state
+    ) { hasNetwork, maintenance ->
+        hasNetwork && !maintenance.isUnderMaintenance
+    }.stateIn(
+        scope = scope,
+        started = SharingStarted.Eagerly,
+        initialValue = connectivityObserver.isOnline.value && !maintenanceManager.isUnderMaintenance
+    )
 
     private val handlersByDomain: Map<SyncDomain, DomainSyncHandler> by lazy {
         handlers.associateBy { it.domain }
     }
 
     init {
-        // Trigger sync when device transitions from offline -> online
+        // Trigger sync when effective online state transitions from offline/maintenance -> online
         scope.launch {
-            var wasOnline = connectivityObserver.isOnline.value
-            connectivityObserver.isOnline
+            var wasOnline = isOnline.value
+            isOnline
                 .drop(1)
                 .distinctUntilChanged()
                 .collect { online ->
@@ -72,13 +104,27 @@ class SyncEngine @Inject constructor(
                 }
         }
 
+        // Poll maintenance status periodically while under maintenance so queued changes flush automatically once back online
+        scope.launch {
+            maintenanceManager.state
+                .collectLatest { state ->
+                    if (!state.isUnderMaintenance) return@collectLatest
+                    while (isActive && maintenanceManager.isUnderMaintenance) {
+                        delay(MAINTENANCE_POLL_INTERVAL_MS)
+                        if (connectivityObserver.isOnline.value) {
+                            maintenanceStatusChecker.refreshStatus()
+                        }
+                    }
+                }
+        }
+
         // Trigger sync when a user logs in or switches account; cancel background sync on logout
         scope.launch {
             sessionManager.sessionState
                 .collect { session ->
                     if (session == null) {
                         syncScheduler.cancelBackgroundSync()
-                    } else if (connectivityObserver.isOnline.value) {
+                    } else if (isOnline.value) {
                         triggerSync()
                     } else if (syncQueueDao.getTasksByStatus(session.userId, SyncStatus.PENDING).isNotEmpty()) {
                         syncScheduler.enqueueBackgroundSync()
@@ -90,13 +136,21 @@ class SyncEngine @Inject constructor(
     /**
      * Called whenever a repository enqueues a new task into `sync_queue`.
      * Schedules durable WorkManager background sync (for offline/killed-app durability)
-     * and immediately triggers an in-app sync pass if currently online.
+     * and immediately triggers an in-app sync pass if currently online (and not under maintenance).
      */
     fun onTaskEnqueued(domains: Set<SyncDomain>? = null) {
         syncScheduler.enqueueBackgroundSync()
-        if (connectivityObserver.isOnline.value) {
+        if (isOnline.value) {
             triggerSync(domains)
         }
+    }
+
+    /** Manually re-checks backend maintenance status and flushes the sync queue if back online. */
+    suspend fun checkMaintenanceAndSync(): Boolean {
+        if (!connectivityObserver.isOnline.value) return false
+        val stillInMaintenance = maintenanceStatusChecker.refreshStatus()
+        if (stillInMaintenance) return false
+        return syncAll()
     }
 
     fun triggerSync(domains: Set<SyncDomain>? = null) {
@@ -109,10 +163,21 @@ class SyncEngine @Inject constructor(
 
     suspend fun syncNow(domains: Set<SyncDomain>? = null): Boolean {
         val session = sessionManager.sessionState.value ?: return false
+        if (!connectivityObserver.isOnline.value) return false
 
-        return connectivityObserver.isOnline.value && mutex.withLock {
+        if (maintenanceManager.isUnderMaintenance) {
+            val stillInMaintenance = maintenanceStatusChecker.refreshStatus()
+            if (stillInMaintenance) {
+                if (syncQueueDao.getTasksByStatus(session.userId, SyncStatus.PENDING).isNotEmpty()) {
+                    syncScheduler.enqueueBackgroundSync()
+                }
+                return false
+            }
+        }
+
+        return mutex.withLock {
             if (sessionManager.sessionState.value != session) return@withLock false
-            if (!connectivityObserver.isOnline.value) return@withLock false
+            if (!connectivityObserver.isOnline.value || maintenanceManager.isUnderMaintenance) return@withLock false
 
             _isSyncing.value = true
             try {
@@ -174,10 +239,15 @@ class SyncEngine @Inject constructor(
                     }
 
                     is SyncTaskResult.RetryableError -> {
+                        val nextRetryCount = if (maintenanceManager.isUnderMaintenance) {
+                            task.retryCount
+                        } else {
+                            task.retryCount + 1
+                        }
                         syncQueueDao.markStatus(
                             id = task.id,
                             status = SyncStatus.PENDING,
-                            retryCount = task.retryCount + 1,
+                            retryCount = nextRetryCount,
                             lastError = result.message
                         )
                         syncScheduler.enqueueBackgroundSync()
@@ -267,5 +337,6 @@ class SyncEngine @Inject constructor(
 
     private companion object {
         const val MAX_PUSH_PASSES = 3
+        const val MAINTENANCE_POLL_INTERVAL_MS = 30_000L
     }
 }
