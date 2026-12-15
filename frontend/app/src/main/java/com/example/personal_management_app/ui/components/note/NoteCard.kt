@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextRange
@@ -53,6 +55,7 @@ import com.example.personal_management_app.dtos.toCompose
 @Composable
 fun NoteCardTextEditor(
     modifier: Modifier = Modifier,
+    bodyMinHeight: Dp = 480.dp,
     note: NoteEditDto,
     onTitleUpdate: (String, Int, Int) -> Unit,
     onBodyBlankClick: () -> Unit = {},
@@ -106,8 +109,11 @@ fun NoteCardTextEditor(
         )
 
         if (bodyContent != null) {
-            Column(modifier = Modifier.fillMaxWidth().heightIn(min = 480.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().heightIn(min = bodyMinHeight)) {
                 bodyContent()
+                // Keep a full viewport of scrollable space after the final note block,
+                // matching Keep's long blank area before the bottom actions.
+                Spacer(modifier = Modifier.fillMaxWidth().height(bodyMinHeight / 10))
             }
         } else {
             BasicTextField(

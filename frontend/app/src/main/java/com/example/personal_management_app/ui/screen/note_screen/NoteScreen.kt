@@ -401,9 +401,6 @@ fun NoteScreen(
                                 }
                                 }
                             }
-                            item(key = "scrollable-empty-tail") {
-                                Spacer(modifier = Modifier.fillMaxWidth().height(560.dp))
-                            }
                         }
                     }
                 }
