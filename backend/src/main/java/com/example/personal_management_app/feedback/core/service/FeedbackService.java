@@ -14,6 +14,11 @@ import com.example.personal_management_app.feedback.core.infrastructure.persiste
 import com.example.personal_management_app.feedback.core.infrastructure.persistence.projections.FeedbackStatusCount;
 import com.example.personal_management_app.feedback.core.infrastructure.persistence.projections.FeedbackTypeCount;
 import com.example.personal_management_app.feedback.core.infrastructure.persistence.repositories.FeedbackRepository;
+import com.example.personal_management_app.notification.dtos.CreateNotificationCommand;
+import com.example.personal_management_app.notification.enums.NotificationCategory;
+import com.example.personal_management_app.notification.enums.NotificationReferenceType;
+import com.example.personal_management_app.notification.enums.NotificationType;
+import com.example.personal_management_app.notification.service.NotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -23,8 +28,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -36,6 +43,7 @@ public class FeedbackService {
     private final FeedbackRepository feedbackRepository;
     private final FeedbackMapper feedbackMapper;
     private final CurrentUserProvider currentUserProvider;
+    private final NotificationService notificationService;
 
     @Transactional
     public FeedbackDto createFeedback(CreateFeedbackRequest request) {
@@ -108,6 +116,9 @@ public class FeedbackService {
         Feedback feedback = feedbackRepository.findById(id)
                 .orElseThrow(() -> new FeedbackNotFoundException(id));
 
+        FeedbackStatus previousStatus = feedback.getStatus();
+        String previousAdminNote = feedback.getAdminNote();
+
         feedback.setStatus(request.status());
         if (request.adminNote() != null) {
             String trimmedNote = request.adminNote().trim();
@@ -116,7 +127,49 @@ public class FeedbackService {
 
         Feedback saved = feedbackRepository.save(feedback);
         log.info("Feedback status updated: id={}, status={}", saved.getId(), saved.getStatus());
+
+        boolean changed = !Objects.equals(previousStatus, saved.getStatus())
+                || !Objects.equals(previousAdminNote, saved.getAdminNote());
+        if (changed) {
+            UUID actorId = currentUserProvider.getCurrentUserId().orElse(null);
+            if (!saved.getUserId().equals(actorId)) {
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("feedbackId", saved.getId().toString());
+                payload.put("status", saved.getStatus().name());
+                if (saved.getAdminNote() != null) {
+                    payload.put("adminNote", saved.getAdminNote());
+                }
+                String body = buildFeedbackStatusBody(saved.getStatus(), saved.getAdminNote());
+                notificationService.createNotification(new CreateNotificationCommand(
+                        saved.getUserId(),
+                        actorId,
+                        NotificationType.FEEDBACK_STATUS_UPDATED,
+                        NotificationCategory.FEEDBACK,
+                        "Cập nhật phản hồi",
+                        body,
+                        NotificationReferenceType.FEEDBACK,
+                        saved.getId(),
+                        payload,
+                        null
+                ));
+            }
+        }
+
         return feedbackMapper.toDto(saved);
+    }
+
+    private static String buildFeedbackStatusBody(FeedbackStatus status, String adminNote) {
+        String statusText = switch (status) {
+            case OPEN -> "Đang mở";
+            case IN_REVIEW -> "Đang xem xét";
+            case RESOLVED -> "Đã giải quyết";
+            case CLOSED -> "Đã đóng";
+        };
+        if (adminNote != null && !adminNote.isBlank()) {
+            String snippet = adminNote.length() > 120 ? adminNote.substring(0, 120) + "..." : adminNote;
+            return "Phản hồi của bạn chuyển sang \"" + statusText + "\": " + snippet;
+        }
+        return "Phản hồi của bạn đã được cập nhật sang trạng thái \"" + statusText + "\"";
     }
 
     @Transactional

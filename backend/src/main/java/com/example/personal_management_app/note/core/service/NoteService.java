@@ -535,6 +535,12 @@ public class NoteService {
         return note.getVersion();
     }
 
+    public String getNoteTitle(UUID noteId) {
+        Note note = getNoteEntity(noteId);
+        String title = note.getTitle();
+        return (title != null && !title.isBlank()) ? title.trim() : "Ghi chú không tiêu đề";
+    }
+
     private void requireOwner(Note note) {
         if (!getActorOrThrow().equals(note.getCreatedBy())) {
             throw new NoteAccessDeniedException("Only the note owner can perform this action");
