@@ -8,6 +8,8 @@ import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.example.personal_management_app.core.di.MediaModule
+import com.example.personal_management_app.core.notifications.FcmTokenSyncManager
+import com.example.personal_management_app.core.notifications.NotificationChannels
 import com.example.personal_management_app.data.media.MediaUriFetcher
 import com.example.personal_management_app.data.repositories.MediaRepository
 import dagger.hilt.android.HiltAndroidApp
@@ -27,6 +29,15 @@ class PersonalManagementApp : Application(), Configuration.Provider, SingletonIm
     @Inject
     @Named(MediaModule.R2_OKHTTP_QUALIFIER)
     lateinit var r2OkHttpClient: OkHttpClient
+
+    @Inject
+    lateinit var fcmTokenSyncManager: FcmTokenSyncManager
+
+    override fun onCreate() {
+        super.onCreate()
+        NotificationChannels.ensureCreated(this)
+        fcmTokenSyncManager.start()
+    }
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
