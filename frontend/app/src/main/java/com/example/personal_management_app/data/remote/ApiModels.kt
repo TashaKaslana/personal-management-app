@@ -228,6 +228,61 @@ data class UpdateUserRequest(
 )
 
 @Serializable
+data class UpdateAvatarRequest(
+    val avatarUrl: String? = null,
+)
+
+@Serializable
+data class PresignUploadRequest(
+    val id: String? = null,
+    val scope: String,
+    val noteId: String? = null,
+    val mimeType: String,
+    val sizeBytes: Long,
+)
+
+@Serializable
+data class PresignUploadResponse(
+    val mediaId: String,
+    val mediaRef: String,
+    val uploadUrl: String,
+    val requiredHeaders: Map<String, String> = emptyMap(),
+    val expiresAt: String,
+)
+
+@Serializable
+data class ConfirmMediaResponse(
+    val mediaId: String,
+    val mediaRef: String,
+    val status: String,
+    val sizeBytes: Long,
+    val mimeType: String,
+    val etag: String? = null,
+)
+
+@Serializable
+data class PresignDownloadResponse(
+    val mediaId: String,
+    val mediaRef: String,
+    val downloadUrl: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val expiresAt: String,
+)
+
+@Serializable
+data class BatchPresignDownloadRequest(
+    val mediaIds: List<String>,
+)
+
+@Serializable
+data class BatchPresignDownloadResponse(
+    val items: List<PresignDownloadResponse> = emptyList(),
+    val pendingIds: List<String> = emptyList(),
+    val unavailableIds: List<String> = emptyList(),
+)
+
+@Serializable
 data class UpdateUserSettingsRequest(
     val settings: Map<String, JsonElement>? = null,
 )

@@ -7,6 +7,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.personal_management_app.data.local.AppDatabase
 import com.example.personal_management_app.data.local.dao.FeedbackDao
+import com.example.personal_management_app.data.local.dao.LocalMediaDao
 import com.example.personal_management_app.data.local.dao.NoteDao
 import com.example.personal_management_app.data.local.dao.TagDao
 import com.example.personal_management_app.data.local.dao.UserDao
@@ -34,6 +35,30 @@ object DatabaseModule {
         }
     }
 
+    val MIGRATION_8_9 = object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS local_media (
+                    mediaId TEXT NOT NULL PRIMARY KEY,
+                    userId TEXT NOT NULL,
+                    noteId TEXT,
+                    scope TEXT NOT NULL,
+                    mimeType TEXT NOT NULL,
+                    sizeBytes INTEGER NOT NULL,
+                    localPath TEXT NOT NULL,
+                    uploadState TEXT NOT NULL,
+                    createdAt INTEGER NOT NULL,
+                    updatedAt INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_local_media_userId ON local_media (userId)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_local_media_noteId ON local_media (noteId)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_local_media_uploadState ON local_media (uploadState)")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideAppDatabase(
@@ -46,7 +71,7 @@ object DatabaseModule {
         )
             .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
             .allowMainThreadQueries()
-            .addMigrations(MIGRATION_6_7, MIGRATION_7_8)
+            .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
             .fallbackToDestructiveMigration()
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
@@ -88,4 +113,7 @@ object DatabaseModule {
 
     @Provides
     fun provideSyncQueueDao(database: AppDatabase): SyncQueueDao = database.syncQueueDao()
+
+    @Provides
+    fun provideLocalMediaDao(database: AppDatabase): LocalMediaDao = database.localMediaDao()
 }

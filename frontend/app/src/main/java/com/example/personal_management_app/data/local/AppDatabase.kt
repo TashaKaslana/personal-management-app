@@ -5,9 +5,11 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import com.example.personal_management_app.data.local.converters.RoomConverters
 import com.example.personal_management_app.data.local.dao.FeedbackDao
+import com.example.personal_management_app.data.local.dao.LocalMediaDao
 import com.example.personal_management_app.data.local.dao.NoteDao
 import com.example.personal_management_app.data.local.dao.TagDao
 import com.example.personal_management_app.data.local.dao.UserDao
+import com.example.personal_management_app.data.local.entities.LocalMediaEntity
 import com.example.personal_management_app.data.local.entities.UserEntity
 import com.example.personal_management_app.data.local.sync.SyncQueueDao
 import com.example.personal_management_app.data.local.sync.SyncQueueEntity
@@ -21,9 +23,10 @@ import com.example.personal_management_app.data.entities.TagEntity
         TagEntity::class,
         UserEntity::class,
         FeedbackEntity::class,
-        SyncQueueEntity::class
+        SyncQueueEntity::class,
+        LocalMediaEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 @TypeConverters(RoomConverters::class)
@@ -33,4 +36,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun userDao(): UserDao
     abstract fun feedbackDao(): FeedbackDao
     abstract fun syncQueueDao(): SyncQueueDao
+    abstract fun localMediaDao(): LocalMediaDao
 }
