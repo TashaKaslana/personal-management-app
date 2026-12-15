@@ -1,12 +1,17 @@
 package com.example.personal_management_app.ui.screen.archive
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,6 +30,7 @@ import com.example.personal_management_app.ui.layouts.MainLayout
 import com.example.personal_management_app.viewmodel.NoteViewModel
 import com.example.personal_management_app.viewmodel.TagViewModel
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArchiveScreen(
     modifier: Modifier = Modifier,
@@ -35,6 +41,7 @@ fun ArchiveScreen(
     var searchQuery by remember { mutableStateOf("") }
 
     val notes by viewModel.notes.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val tags by tagViewModel.tags.collectAsStateWithLifecycle()
     val tagColors = remember(tags) { tags.associate { it.name to it.color } }
     LaunchedEffect(tags) { viewModel.loadNotes() }
@@ -55,19 +62,26 @@ fun ArchiveScreen(
             )
         }
     ) { innerPadding ->
-        Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = { viewModel.refresh() },
             modifier = modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             if (archiveList.isEmpty()) {
-                EmptySearchState(
-                    query = searchQuery,
-                    onClear = { searchQuery = "" },
-                    emptyMessage = if (searchQuery.isNotBlank()) "Không tìm thấy ghi chú lưu trữ phù hợp" else "Chưa có ghi chú nào được lưu trữ"
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    EmptySearchState(
+                        query = searchQuery,
+                        onClear = { searchQuery = "" },
+                        emptyMessage = if (searchQuery.isNotBlank()) "Không tìm thấy ghi chú lưu trữ phù hợp" else "Chưa có ghi chú nào được lưu trữ"
+                    )
+                }
             } else {
                 LazyVerticalStaggeredGrid(
                     columns = StaggeredGridCells.Fixed(2),
